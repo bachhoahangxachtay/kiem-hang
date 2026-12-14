@@ -89,6 +89,11 @@
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = G.g[y * w + x]; if (d === 1) g[x * h + (h - 1 - y)] = v; else g[(w - 1 - x) * h + y] = v; }
     return { g, width: h, height: w };
   };
+  PL.toPGM = function (G) {
+    const head = 'P5\n' + G.width + ' ' + G.height + '\n255\n', out = new Uint8Array(head.length + G.g.length);
+    for (let i = 0; i < head.length; i++) out[i] = head.charCodeAt(i);
+    out.set(G.g, head.length); return out;
+  };
   PL.toRGBA = function (G) {
     const d = new Uint8ClampedArray(G.width * G.height * 4);
     for (let i = 0, j = 0; i < G.g.length; i++, j += 4) { d[j] = d[j + 1] = d[j + 2] = G.g[i]; d[j + 3] = 255; }
@@ -143,7 +148,7 @@
     const acc = (l, r) => { const wgt = r.x1 - r.x0, xm = (r.x0 + r.x1) / 2; l.sw += wgt; l.sy += r.y * wgt; l.sx += xm * wgt; l.sxx += xm * xm * wgt; l.sxy += xm * r.y * wgt; };
     for (const r of raw) { const l = H.find(l => r.y - l.yb <= 2 && r.x0 < l.x1 && r.x1 > l.x0); if (l) { l.yb = r.y; l.x0 = Math.min(l.x0, r.x0); l.x1 = Math.max(l.x1, r.x1); acc(l, r); } else { const l2 = { yt: r.y, yb: r.y, x0: r.x0, x1: r.x1, sy: 0, sw: 0, sx: 0, sxx: 0, sxy: 0 }; acc(l2, r); H.push(l2); } }
     const rawV = [];
-    for (let x = 0; x < w; x++) for (const [a, z] of segs(h, y => b[y * w + x], minV)) rawV.push({ x, y0: a, y1: z });
+    if (B.wantV) for (let x = 0; x < w; x++) for (const [a, z] of segs(h, y => b[y * w + x], minV)) rawV.push({ x, y0: a, y1: z });
     rawV.sort((p, q) => p.x - q.x);
     for (const r of rawV) { const l = V.find(l => r.x - l.xr <= 2 && r.y0 < l.y1 && r.y1 > l.y0); if (l) { l.xr = r.x; l.y0 = Math.min(l.y0, r.y0); l.y1 = Math.max(l.y1, r.y1); } else V.push({ xl: r.x, xr: r.x, y0: r.y0, y1: r.y1 }); }
     return { H: H.filter(l => l.yb - l.yt < Math.max(14, (l.x1 - l.x0) * 0.03)).map(l => { const d = l.sw * l.sxx - l.sx * l.sx; return { y: l.sy / l.sw, x0: l.x0, x1: l.x1, slope: d > 0 ? (l.sw * l.sxy - l.sx * l.sy) / d : 0, len: l.x1 - l.x0 }; }), V: V.filter(l => l.xr - l.xl < 14).map(l => ({ x: (l.xl + l.xr) / 2, y0: l.y0, y1: l.y1 })) };
@@ -303,7 +308,7 @@
   // opt.known: Set mã đã có trong danh mục (khỏi đọc tên). Trả {items, warn}
   PL.readInvoice = async function (G0, ocr, opt) {
     opt = opt || {}; const codeLen = opt.codeLen || 6, step = opt.onStep || (async () => {}), known = opt.known || new Set();
-    let G = PL.scale(G0, Math.min(1, 2000 / Math.max(G0.width, G0.height)));
+    const MX = opt.maxDim || 1600; let G = PL.scale(G0, Math.min(1, MX / Math.max(G0.width, G0.height)));
     if (Math.max(G.width, G.height) < 1200) G = PL.scale(G, 1200 / Math.max(G.width, G.height));
     await step('Nắn thẳng ảnh');
     const sm = PL.scale(G, Math.min(1, 700 / G.width)), ang = PL.skew(PL.adaptiveBin(sm));
@@ -332,9 +337,14 @@
     for (let i = 0; i < cands.length; i++) cands[i] = snapG(cands[i]);
     for (let i = 0; i < groups.length; i++) groups[i] = snapG(groups[i]);
     let tbl = null, col = null, start = 1;
-    for (const g of cands.slice(0, 4)) { await step('Đọc tiêu đề bảng'); const c = await readHead(g[0]); if (c && (c.qty != null || c.code != null)) { tbl = g; col = c; break; } }
+    // SO: bắt đầu ngay, chạy song song trên bộ đọc riêng
+    const topG = cands[0] || groups.slice().sort((x, y) => Math.max(...y.map(r => r.xs.length)) - Math.max(...x.map(r => r.xs.length)))[0];
+    const soP = opt.readSO && topG ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
+    const lay = opt.layout, sig = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0]; return xs.map(x => (x - xs[0]) / w); };
+    if (lay && lay.col) for (const g of cands) { const s = sig(g); if (s.length === lay.sig.length && s.every((v, i) => Math.abs(v - lay.sig[i]) < 0.03)) { tbl = g; col = { ...lay.col }; out.cached = true; break; } }
+    if (!tbl) for (const g of cands.slice(0, 4)) { await step('Đọc tiêu đề bảng'); const c = await readHead(g[0]); if (c && (c.qty != null || c.code != null)) { tbl = g; col = c; if (c.qty != null && c.code != null) out.layout = { sig: sig(g), col: c }; break; } }
     if (!tbl) { const g1 = groups.filter(g => g[0].xs.length >= 4).sort((x, y) => y.length - x.length)[0]; if (g1) { tbl = g1; col = {}; start = 0; } }
-    if (!tbl) { if (!opt.turned) for (const d of [1, -1, 2]) { const r2 = await PL.readInvoice(PL.rot90(G0, d), ocr, { ...opt, turned: true }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
+    if (!tbl) { await soP; if (!opt.turned) for (const d of [1, -1, 2]) { const r2 = await PL.readInvoice(PL.rot90(G0, d), ocr, { ...opt, turned: true }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
     const n = tbl[0].xs.length - 1;
     if (col.code == null) col.code = n >= 8 ? 1 : (col.desc != null ? col.desc - 1 : 0);
     if (col.desc == null) col.desc = col.code + 1;
@@ -372,7 +382,6 @@
       if (!known.has(code)) later.push([it, r]);
     }
     await step(opt.readSO ? 'Đọc số SO' : 'Đọc tên hàng');
-    const soP = opt.readSO ? PL.readSO(R, tbl[0].y0, ocr).catch(() => null) : Promise.resolve(null);
     const namesP = (async () => { for (const [it, r] of later) {
       it.name = ((await read(r, col.desc, '6', '')).text || '').replace(/\s+/g, ' ').trim();
       it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();

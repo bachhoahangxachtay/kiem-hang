@@ -180,7 +180,7 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = n => (n || 0).toLocaleString('vi-VN');
 const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { phieu: new Map(), sp: new Map(), open: new Set(), img: new Map(), queue: [], busy: false, loaded: false, tab: 'tot' };
+const S = { phieu: new Map(), sp: new Map(), open: new Set(), img: new Map(), queue: [], busy: false, loaded: false, tab: 'tot', layout: ls.get('khck.layout', null) };
 let db = null;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 3200); }
 
@@ -297,15 +297,15 @@ function ensureOCR(onMsg) {
     workerPath: base + 'ocr/wrap.js', workerBlobURL: false, corePath: base + 'ocr/core', langPath: base + 'lang', gzip: true, cacheMethod: 'none',
     logger: m => { if (m.status && /load/.test(m.status) && onMsg) onMsg('Đang tải bộ đọc chữ' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…')); }
   });
-  Wp = (async () => { const [eng, vie] = await Promise.all([mk('eng'), mk('vie')]); W = { vie, eng }; return W; })();
+  Wp = (async () => { const [eng, vie, so] = await Promise.all([mk('eng'), mk('vie'), mk('eng')]); W = { vie, eng, so }; return W; })();
   Wp.catch(() => { Wp = null; });
   return Wp;
 }
 function toCanvas(G) { const c = document.createElement('canvas'); c.width = G.width; c.height = G.height; c.getContext('2d').putImageData(new ImageData(PL.toRGBA(G), G.width, G.height), 0, 0); return c; }
 async function ocr(G, o) {
-  const w = (o.digits || o.eng || o.so) ? W.eng : W.vie, k = o.psm + '|' + (o.wl || '');
+  const w = o.so ? W.so : (o.digits || o.eng) ? W.eng : W.vie, k = o.psm + '|' + (o.wl || '');
   if (wkey.get(w) !== k) { await w.setParameters({ tessedit_pageseg_mode: o.psm, tessedit_char_whitelist: o.wl || '' }); wkey.set(w, k); }
-  const { data } = await w.recognize(toCanvas(G), {}, o.words ? { blocks: true } : {});
+  const { data } = await w.recognize(new Blob([PL.toPGM(G)]), {}, o.words ? { blocks: true } : {});
   const words = [];
   if (o.words) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const x of l.words) words.push(x);
   return { text: data.text || '', confidence: data.confidence || 0, words };
@@ -313,7 +313,7 @@ async function ocr(G, o) {
 function fileToGray(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), im = new Image();
-    im.onload = () => { const s = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
+    im.onload = () => { const s = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
       const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h); URL.revokeObjectURL(url);
       res(PL.gray(x.getImageData(0, 0, w, h).data, w, h)); };
     im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Không mở được ảnh này')); };
@@ -335,7 +335,8 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { readSO: true, known: new Set(S.sp.keys()), onStep: async s => { set(s + '…'); await tick(); } });
+  const r = await PL.readInvoice(G, ocr, { readSO: true, layout: S.layout, known: new Set(S.sp.keys()), onStep: async s => { set(s + '…'); await tick(); } });
+  if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
   fixCodes(r.items);
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
   let img = '';
