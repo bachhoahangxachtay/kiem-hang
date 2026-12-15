@@ -152,7 +152,7 @@ table.it{width:100%;border-collapse:collapse}
   <div id="cat"></div>
 </section>
 <p class="tip">App chỉ đọc 3 thứ: Số HĐ VAT (đếm số phiếu, mỗi số chỉ tính một lần), Mã hàng (lấy tên sản phẩm từ danh mục) và Số lượng (cộng tổng theo sản phẩm). Chụp cả tờ phiếu, thẳng và đúng chiều. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
-<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 15/12 · 11:40</p>
+<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 15/12 · 12:00</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -232,7 +232,9 @@ function totals() {
   }
   return [...m.values()].sort((a, b) => b.q - a.q || a.c.localeCompare(b.c));
 }
-const findSO = (so, exceptId) => so && [...S.phieu.entries()].find(([i, p]) => i !== exceptId && PL.keyVAT(soOf(p)) === PL.keyVAT(so));
+// hai số phiếu chỉ lệch nhau 1 ký tự (đọc nhầm 1 chữ) cũng coi là có thể trùng
+const lev1 = (a, b) => { if (a === b) return true; if (Math.abs(a.length - b.length) > 1) return false; let i = 0, j = 0, d = 0; while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (a.length > b.length) i++; else if (a.length < b.length) j++; else { i++; j++; } } return d + (a.length - i) + (b.length - j) <= 1; };
+const findSO = (so, exceptId) => { if (!so) return null; const k = PL.keyVAT(so); return [...S.phieu.entries()].find(([i, p]) => { if (i === exceptId || !soOf(p)) return false; const k2 = PL.keyVAT(soOf(p)); return k.length >= 12 ? lev1(k, k2) : k === k2; }); };
 
 // ---------- Hiển thị ----------
 function renderSum() {

@@ -56,7 +56,7 @@
     for (let y = 0; y < h; y++) { let s = -1; for (let x = 0; x <= w; x++) { const on = x < w && b[y * w + x] === 1; if (on && s < 0) s = x; if (!on && s >= 0) { if (x - s > w * 0.45) for (let k = s; k < x; k++) b[y * w + k] = 2; s = -1; } } }
     for (let i = 0; i < b.length; i++) if (b[i] === 2) b[i] = 0;
     // bỏ các đốm chạm mép (mảnh đường kẻ, chữ của ô bên cạnh)
-    const lab = new Int32Array(w * h), keep = [0]; let id = 0; const st = [];
+    const lab = new Int32Array(w * h), keep = [0], hgt = [0]; let id = 0; const st = [];
     for (let i = 0; i < b.length; i++) {
       if (!b[i] || lab[i]) continue; id++; let edge = false, n = 0, minY = h, maxY = 0, minX = w, maxX = 0; st.push(i); lab[i] = id;
       while (st.length) {
@@ -64,7 +64,7 @@
         if ((x === 0 && !side.l) || y === 0 || (x === w - 1 && !side.r) || y === h - 1) edge = true;
         for (const q of [p - 1, p + 1, p - w, p + w]) if (q >= 0 && q < b.length && b[q] && !lab[q] && Math.abs((q % w) - x) <= 1) { lab[q] = id; st.push(q); }
       }
-      const ch = maxY - minY + 1, cw = maxX - minX + 1;
+      const ch = maxY - minY + 1, cw = maxX - minX + 1; hgt[id] = ch;
       // mảnh đường kẻ dọc: cao gần bằng ô, rất mảnh → bỏ
       // mảnh đường kẻ: nét dọc rất mảnh (chữ số "1" thật có tỉ lệ ngang/cao từ 0,25 trở lên)
       keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(side.minH && ch < side.minH) && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12 && (!side.ez || minX < side.ez || maxX > w - 1 - side.ez));
@@ -75,7 +75,8 @@
     const pad = 24, cw = x1 - x0 + 1 + pad * 2, ch = y1 - y0 + 1 + pad * 2, g = new Uint8Array(cw * ch).fill(255);
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * w + x; if (b[i] && keep[lab[i]]) g[(y - y0 + pad) * cw + (x - x0 + pad)] = 0; }
     const comps = new Set(); for (let i = 0; i < b.length; i++) if (b[i] && keep[lab[i]]) comps.add(lab[i]);
-    return { g, width: cw, height: ch, inkH: y1 - y0 + 1, inkW: x1 - x0 + 1, nComp: comps.size, pad };
+    const hs = [...comps].map(k => hgt[k]).sort((a, c) => a - c), medH = hs.length ? hs[Math.floor(hs.length / 2)] : 0;
+    return { g, width: cw, height: ch, inkH: y1 - y0 + 1, inkW: x1 - x0 + 1, nComp: comps.size, pad, medH };
   };
   // Nhận dạng riêng chữ số "1" đứng một mình (bộ OCR hay bỏ sót)
   PL.looksLikeOne = function (C, expectH) {
@@ -315,8 +316,16 @@
     const above = rows.filter(r => r.y1 <= yTop + 5 && r.xs.length >= 3).sort((a, b) => b.y0 - a.y0).slice(0, 6);
     for (const r of above) {
       const cell = PL.crop(R, r.xs[1] + 3, r.y0 + 3, r.xs[2] - r.xs[1] - 6, r.y1 - r.y0 - 6); if (!cell) continue;
-      const t = ((await ocr(cell, { psm: '7', wl: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', so: true })).text || '').replace(/\s/g, '').toUpperCase();
-      const m = t.match(/(\d{6}[A-Z0-9]{8})/); if (m) return m[1];
+      // Số HĐ VAT: đúng 6 số + 8 chữ/số. Đọc ra thừa/thiếu ký tự thì đọc lại theo cách khác
+      let first = null;
+      for (const [psm, k] of [['7', 1], ['6', 1.35], ['13', 0.8]]) {
+        const t = ((await ocr(k === 1 ? cell : PL.scale(cell, k), { psm, wl: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', so: true })).text || '').replace(/\s/g, '').toUpperCase();
+        // 6 số đầu là ngày (năm-tháng-ngày), phần sau có chữ cái: loại ô "Ngày VAT" và các ô số khác
+        const m = t.match(/\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[A-Z0-9]{6,10}/); if (!m || !/[A-Z]/.test(m[0].slice(6))) break;
+        if (m[0].length === 14) return m[0];
+        if (!first) first = m[0].slice(0, 14);
+      }
+      if (first) return first;
     }
     return null;
   };
@@ -403,12 +412,14 @@
     const read = async (r, c, psm, wl, clean, tgt) => {
       if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
       // ô mã hàng: cắt rộng sang trái (số "1" đầu nằm sát đường kẻ trái); ô số lượng (canh phải): chỉ cắt rộng sang phải, bên trái cắt gọn trong ô để không dính chữ cột ĐV
-      const isQty = wl !== '0123456789', cx0 = isQty ? r.xs[c] + 3 : r.xs[c] - 4, cw0 = r.xs[c + 1] + 4 - cx0;
+      const isQty = wl !== '0123456789';
+      // cột bị cắt ở mép ảnh (biên ảo): cắt ô tới tận mép ảnh, vì đường kẻ ngang thường hết trước mép ảnh vài điểm
+      const cx0 = (c === 0 && r.vl) ? 0 : isQty ? r.xs[c] + 3 : r.xs[c] - 4, cx1 = (c + 2 === r.xs.length && r.vr) ? R.width : r.xs[c + 1] + 4, cw0 = cx1 - cx0;
       let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4, hiM) : PL.crop(R, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
       if (!clean) return ocr(im, { psm, wl, digits });
       im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && digitH ? digitH * 0.6 : 0, ez: Math.round(7 * hiM) }); if (!im) return { text: '', confidence: 100, empty: true };
-      if (wl === '0123456789') digitH = im.inkH;
+      if (wl === '0123456789') digitH = im.medH || im.inkH;
       const one = wl !== '0123456789' && PL.looksLikeOne(im, digitH);
       const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, (tgt || 30) / im.inkH))), { psm, wl, digits });
       const t = (res.text || '').replace(/\s/g, '');
