@@ -49,8 +49,10 @@
     const t = PL.otsu(G.g), { width: w, height: h } = G;
     const b = new Uint8Array(w * h); for (let i = 0; i < b.length; i++) b[i] = G.g[i] <= t ? 1 : 0;
     // đường kẻ dọc / ngang
-    for (let x = 0; x < w; x++) { let n = 0; for (let y = 0; y < h; y++) n += b[y * w + x]; if (n > h * 0.55) for (let y = 0; y < h; y++) b[y * w + x] = 0; }
-    for (let y = 0; y < h; y++) { let n = 0; for (let x = 0; x < w; x++) n += b[y * w + x]; if (n > w * 0.45) for (let x = 0; x < w; x++) b[y * w + x] = 0; }
+    // chỉ xoá các đoạn mực dài liền mạch (nét đường kẻ), giữ lại chữ số nằm sát đường kẻ
+    for (let x = 0; x < w; x++) { let s = -1; for (let y = 0; y <= h; y++) { const on = y < h && b[y * w + x]; if (on && s < 0) s = y; if (!on && s >= 0) { if (y - s > h * 0.62) for (let k = s; k < y; k++) b[k * w + x] = 2; s = -1; } } }
+    for (let y = 0; y < h; y++) { let s = -1; for (let x = 0; x <= w; x++) { const on = x < w && b[y * w + x] === 1; if (on && s < 0) s = x; if (!on && s >= 0) { if (x - s > w * 0.45) for (let k = s; k < x; k++) b[y * w + k] = 2; s = -1; } } }
+    for (let i = 0; i < b.length; i++) if (b[i] === 2) b[i] = 0;
     // bỏ các đốm chạm mép (mảnh đường kẻ, chữ của ô bên cạnh)
     const lab = new Int32Array(w * h), keep = [0]; let id = 0; const st = [];
     for (let i = 0; i < b.length; i++) {
@@ -331,19 +333,20 @@
     if (long.length) { const sl = long.map(l => l.slope).sort((p, q) => p - q)[Math.floor(long.length / 2)], d = Math.atan(sl) * 180 / Math.PI; if (Math.abs(d) > 0.12 && Math.abs(d) < 5) { a2 = ang + d; R = PL.rotate(G, a2); B = PL.adaptiveBin(R); L = PL.lines(B); } }
     await step('Tìm bảng hàng');
     const rows = PL.tableRows(L, B, 3);
-    const groups = []; for (const r of rows) { const g = groups[groups.length - 1]; if (g && Math.abs(g[g.length - 1].y1 - r.y0) < 10) g.push(r); else groups.push([r]); }
+    const groups = []; for (const r of rows) { const g = groups[groups.length - 1], pv = g && g[g.length - 1]; if (pv && Math.abs(pv.y1 - r.y0) < 10 && Math.abs(pv.xs[0] - r.xs[0]) < R.width * 0.08 && Math.abs(pv.xs[pv.xs.length - 1] - r.xs[r.xs.length - 1]) < R.width * 0.08) g.push(r); else groups.push([r]); }
     const out = { items: [], warn: [], angle: a2 };
     const cands = groups.filter(g => g.length >= 2).sort((x, y) => (Math.max(...y.map(r => r.xs.length)) - Math.max(...x.map(r => r.xs.length))) || (y.length - x.length));
     // tiêu đề: đọc cả dải tiêu đề một lần, gán chữ vào từng cột
-    const readHead = async (head) => {
+    const readHead = async (head, psm) => {
       const x0 = head.xs[0], x1 = head.xs[head.xs.length - 1], im = PL.crop(R, x0, head.y0, x1 - x0, head.y1 - head.y0);
       if (!im) return null;
-      const res = await ocr(im, { psm: '11', wl: '', words: true }), txt = head.xs.slice(1).map(() => '');
+      const res = await ocr(im, { psm: psm || '11', wl: '', words: true }), txt = head.xs.slice(1).map(() => '');
       for (const w of res.words || []) { const c = x0 + (w.bbox.x0 + w.bbox.x1) / 2; let k = head.xs.findIndex((v, i) => i > 0 && c < v) - 1; if (k < 0) k = txt.length - 1; txt[k] += ' ' + w.text; }
       const col = {}; txt.forEach((t, k) => { t = PL.norm(t); if (/luong|luon|uong|so\s*l/.test(t)) col.qty = k; else if (/ma\s*h|hang/.test(t) && !/thanh/.test(t) && col.code == null) col.code = k; else if (/dien|giai/.test(t)) col.desc = k; else if (/\b[dbp]v\b|dvt/.test(t)) col.unit = k; });
       return col;
     };
-    const snapG = g => { const best = g.reduce((p, q) => q.xs.length > p.xs.length ? q : p, g[0]), T = best.xs;
+    const snapG = g => { const cnt = {}; for (const r of g) cnt[r.xs.length] = (cnt[r.xs.length] || 0) + 1; const mode = +Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || b - a)[0];
+      const best = g.find(r => r.xs.length === mode), T = best.xs;
       return g.map(r => { const offs = T.map(x => { let m = null; for (const v of r.xs) if (Math.abs(v - x) < 25 && (m == null || Math.abs(v - x) < Math.abs(m - x))) m = v; return m == null ? null : m - x; }).filter(v => v != null).sort((a, b) => a - b);
         const dx = offs.length ? offs[Math.floor(offs.length / 2)] : 0;
         return { ...r, vl: best.vl || r.vl, vr: best.vr || r.vr, xs: T.map(x => { let m = null; for (const v of r.xs) if (Math.abs(v - (x + dx)) < 15 && (m == null || Math.abs(v - x - dx) < Math.abs(m - x - dx))) m = v; return m == null ? x + dx : m; }) }; }); };
@@ -356,7 +359,14 @@
       : opt.readSO ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
     const lay = opt.layout, sig = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0]; return xs.map(x => (x - xs[0]) / w); };
     if (lay && lay.col) for (const g of cands) { const s = sig(g); if (s.length === lay.sig.length && s.every((v, i) => Math.abs(v - lay.sig[i]) < 0.03)) { tbl = g; col = { ...lay.col }; out.cached = true; break; } }
-    if (!tbl) for (const g of cands.slice(0, 4)) { await step('Đọc tiêu đề bảng'); const c = await readHead(g[0]); if (c && (c.qty != null || c.code != null)) { tbl = g; col = c; if (c.qty != null && c.code != null) out.layout = { sig: sig(g), col: c }; break; } }
+    if (!tbl) for (const g of cands.slice(0, 4)) {
+      await step('Đọc tiêu đề bảng');
+      let c = await readHead(g[0]);
+      if (!(c && (c.qty != null || c.code != null)) && g[0].xs.length >= 8) c = await readHead(g[0], '6');
+      if (c && (c.qty != null || c.code != null)) { tbl = g; col = c; if (c.qty != null && c.code != null) out.layout = { sig: sig(g), col: c }; break; }
+    }
+    // không đọc được tiêu đề: bảng hàng của mẫu phiếu có 8 cột (TT, Mã hàng, Diễn giải, ĐV, SL, Đơn giá, CK, Thành tiền)
+    if (!tbl) { const g8 = cands.find(g => g[0].xs.length >= 9); if (g8) { tbl = g8; col = {}; } }
     if (!tbl) { const g1 = groups.filter(g => g[0].xs.length >= 4).sort((x, y) => y.length - x.length)[0]; if (g1) { tbl = g1; col = {}; start = 0; } }
     if (!tbl) { await soP; if (!opt.turned) for (const d of [1, -1, 2]) { const r2 = await PL.readInvoice(PL.rot90(G0, d), ocr, { ...opt, turned: true }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
     const n = tbl[0].xs.length - 1;
@@ -368,7 +378,7 @@
     const cellImg = (r, c) => { const x0 = r.xs[c], x1 = r.xs[c + 1]; return PL.crop(R, x0 + 2, r.y0 + 2, x1 - x0 - 4, r.y1 - r.y0 - 4); };
     const read = async (r, c, psm, wl, clean) => {
       if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
-      let im = cellImg(r, c); if (!im) return { text: '', confidence: 0 };
+      let im = clean ? PL.crop(R, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
       if (!clean) return ocr(im, { psm, wl, digits });
       im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length }); if (!im) return { text: '', confidence: 100, empty: true };
