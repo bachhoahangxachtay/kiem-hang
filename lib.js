@@ -44,9 +44,11 @@
   // Nhị phân hoá ô số lượng, xoá đường kẻ bảng, thêm lề trắng. Trả null nếu ô trống.
   PL.cleanCell = function (G, side) {
     side = side || {};
-    let mn = 255, mx = 0; for (const v of G.g) { if (v < mn) mn = v; if (v > mx) mx = v; }
+    // bỏ qua phần trắng tinh (ngoài mép ảnh) khi tính ngưỡng sáng/tối
+    const real = G.g.filter(v => v < 255); if (real.length < G.g.length * 0.2) return null;
+    let mn = 255, mx = 0; for (const v of real) { if (v < mn) mn = v; if (v > mx) mx = v; }
     if (mx - mn < 50) return null;
-    const t = PL.otsu(G.g), { width: w, height: h } = G;
+    const t = PL.otsu(real), { width: w, height: h } = G;
     const b = new Uint8Array(w * h); for (let i = 0; i < b.length; i++) b[i] = G.g[i] <= t ? 1 : 0;
     // đường kẻ dọc / ngang
     // chỉ xoá các đoạn mực dài liền mạch (nét đường kẻ), giữ lại chữ số nằm sát đường kẻ
@@ -65,7 +67,7 @@
       const ch = maxY - minY + 1, cw = maxX - minX + 1;
       // mảnh đường kẻ dọc: cao gần bằng ô, rất mảnh → bỏ
       // mảnh đường kẻ: nét dọc rất mảnh (chữ số "1" thật có tỉ lệ ngang/cao từ 0,25 trở lên)
-      keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(side.minH && ch < side.minH) && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12);
+      keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(side.minH && ch < side.minH) && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12 && (!side.ez || minX < side.ez || maxX > w - 1 - side.ez));
     }
     let ink = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
     for (let i = 0; i < b.length; i++) if (b[i] && keep[lab[i]]) { ink++; const x = i % w, y = (i - x) / w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -377,7 +379,10 @@
       : opt.readSO ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
     const lay = opt.layout, sig = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0]; return xs.map(x => (x - xs[0]) / w); };
     if (lay && lay.col) for (const g of cands) { const s = sig(g); if (s.length === lay.sig.length && s.every((v, i) => Math.abs(v - lay.sig[i]) < 0.03)) { tbl = g; col = { ...lay.col }; out.cached = true; break; } }
-    if (!tbl && opt.fixedCols) { const g8 = cands.find(g => g[0].xs.length >= 9); if (g8) { tbl = g8; col = { code: 1, desc: 2, unit: 3, qty: 4 }; } }
+    // bảng hàng: cột đầu (TT) rất hẹp, rồi tới Mã hàng, Diễn giải, ĐV, Số lượng — nhận theo hình dạng, không cần đủ 8 cột (ảnh bị cắt bên phải vẫn được)
+    const isItemTable = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0], tt = xs[1] - xs[0], ma = xs[2] - xs[1];
+      return xs.length >= 6 && tt < Math.max(w * 0.09, 12) && tt > 4 && ma > tt * 1.8 && (xs[3] - xs[2]) > ma; };
+    if (!tbl && opt.fixedCols) { const gi = cands.find(isItemTable) || groups.find(isItemTable); if (gi) { tbl = gi; col = { code: 1, desc: 2, unit: 3, qty: 4 }; } }
     if (!tbl) for (const g of cands.slice(0, 4)) {
       await step('Đọc tiêu đề bảng');
       let c = await readHead(g[0]);
@@ -402,7 +407,7 @@
       let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4, hiM) : PL.crop(R, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
       if (!clean) return ocr(im, { psm, wl, digits });
-      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && digitH ? digitH * 0.6 : 0 }); if (!im) return { text: '', confidence: 100, empty: true };
+      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && digitH ? digitH * 0.6 : 0, ez: Math.round(7 * hiM) }); if (!im) return { text: '', confidence: 100, empty: true };
       if (wl === '0123456789') digitH = im.inkH;
       const one = wl !== '0123456789' && PL.looksLikeOne(im, digitH);
       const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, (tgt || 30) / im.inkH))), { psm, wl, digits });
