@@ -376,7 +376,7 @@
     if (col.qty == null) col.qty = col.unit + 1;
     let digitH = 0;
     const cellImg = (r, c) => { const x0 = r.xs[c], x1 = r.xs[c + 1]; return PL.crop(R, x0 + 2, r.y0 + 2, x1 - x0 - 4, r.y1 - r.y0 - 4); };
-    const read = async (r, c, psm, wl, clean) => {
+    const read = async (r, c, psm, wl, clean, tgt) => {
       if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
       let im = clean ? PL.crop(R, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
@@ -384,7 +384,7 @@
       im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length }); if (!im) return { text: '', confidence: 100, empty: true };
       if (wl === '0123456789') digitH = im.inkH;
       const one = wl !== '0123456789' && PL.looksLikeOne(im, digitH);
-      const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, 30 / im.inkH))), { psm, wl, digits });
+      const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, (tgt || 30) / im.inkH))), { psm, wl, digits });
       const t = (res.text || '').replace(/\s/g, '');
       if (one && (t === '' || t === '1' || res.confidence < 60)) return { text: '1', confidence: Math.max(res.confidence, t === '1' ? 95 : 85) };
       return res;
@@ -394,16 +394,24 @@
     for (let i = start; i < tbl.length; i++) {
       const r = tbl[i];
       await step('Đọc dòng ' + (i + 1 - start));
+      // mã hàng: đọc hai lần theo hai cách (cỡ chữ và chế độ khác nhau); hai lần khớp nhau mới coi là chắc
+      const norm6 = t => { const d = (t || '').replace(/\D/g, ''); return d.length > codeLen ? d.slice(-codeLen) : d; };
       const cd = await read(r, col.code, '7', '0123456789', true);
-      const digits = (cd.text || '').replace(/\D/g, '');
-      if (digits.length < codeLen - 1) { if (digits.length) out.warn.push('Dòng ' + i + ': mã hàng không rõ (' + digits + ')'); continue; }
-      const code = digits.length > codeLen ? digits.slice(-codeLen) : digits;
-      const qt = await read(r, col.qty, '7', '0123456789.,', true);
-      const q = qt.empty ? null : PL.toInt(qt.text);
-      const it = { code, codeConf: Math.round(cd.confidence), codeOk: digits.length === codeLen && cd.confidence >= 70,
-        qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: q != null && q > 0 && (qt.confidence || 0) >= 70, name: '', unit: '' };
+      const d1 = norm6(cd.text);
+      if (d1.length < codeLen - 1) { if (d1.length) out.warn.push('Dòng ' + i + ': mã hàng không rõ (' + d1 + ')'); continue; }
+      const cd2 = await read(r, col.code, '6', '0123456789', true, 36), d2 = norm6(cd2.text);
+      const agree = d1 === d2 && d1.length === codeLen;
+      let code = d1, alt = '';
+      if (!agree) { if (d2.length === codeLen && (d1.length !== codeLen || cd2.confidence > cd.confidence)) { code = d2; alt = d1; } else alt = d2; }
+      // số lượng: đọc lại lần hai khi lần đầu chưa chắc
+      let qt = await read(r, col.qty, '7', '0123456789.,', true);
+      let q = qt.empty ? null : PL.toInt(qt.text), qOk = q != null && q > 0 && (qt.confidence || 0) >= 70;
+      if (!qOk && !qt.empty) { const qt2 = await read(r, col.qty, '6', '0123456789.,', true, 36), q2 = PL.toInt(qt2.text);
+        if (q != null && q2 === q && q > 0) qOk = true; else if (q == null && q2 != null && q2 > 0 && (qt2.confidence || 0) >= 70) { q = q2; qt = qt2; qOk = true; } }
+      const it = { code, alt: alt && alt !== code ? alt : '', codeConf: Math.round(Math.max(cd.confidence, cd2.confidence || 0)), codeOk: agree || (code.length === codeLen && d1 === d2),
+        qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: qOk, name: '', unit: '' };
       out.items.push(it);
-      const needName = !!opt.alwaysName || !known.has(code), needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;
+      const needName = !!opt.alwaysName || !known.has(code) || !agree, needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;
       if (needName || needUnit) later.push([it, r, needName, needUnit]);
     }
     await step(opt.readVAT || opt.readSO ? 'Đọc số phiếu' : 'Đọc tên hàng');

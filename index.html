@@ -345,6 +345,7 @@ function fixCodes(items) {
     if (it.code.length === 6) cands = codes.filter(c => c !== it.code && dist(c, it.code) <= 1);
     else if (it.code.length === 5) cands = codes.filter(c => c.endsWith(it.code) || c.startsWith(it.code));
     else if (it.code.length === 7) cands = codes.filter(c => c === it.code.slice(1) || c === it.code.slice(0, 6));
+    if (it.alt && it.alt.length === 6 && set.has(it.alt) && it.alt !== it.code && !cands.includes(it.alt)) cands.push(it.alt);
     it.inCat = set.has(it.code);
     // mọi mã đều bắt đầu bằng "1": đọc ra 5 số vì mất số 1 đầu (dính đường kẻ) thì thêm lại
     if (!it.inCat && it.code.length === 5 && set.has('1' + it.code)) { it.code = '1' + it.code; it.inCat = true; if (it.codeConf >= 85) it.codeOk = true; continue; }
@@ -371,7 +372,7 @@ async function processOne(q) {
   const G = await fileToGray(q.file);
   const r = await PL.readInvoice(G, ocr, { readVAT: true, alwaysName: S.check, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
-  if (!S.check) for (const it of r.items) if (it.code.length === 6 && it.codeConf < 85) { it.codeOk = false; it.note = 'Mã đọc chưa rõ, hãy so với ảnh'; }
+  for (const it of r.items) if (!it.codeOk && it.alt) it.note = 'Hai lần đọc ra ' + it.code + ' và ' + it.alt + ', hãy so với ảnh';
   fixCodes(r.items);
   for (const it of r.items) if (!it.note && !(it.codeOk && it.qtyOk && it.inCat)) it.note = !it.qtyOk ? 'Số lượng đọc chưa rõ, hãy so với ảnh' : !it.inCat ? 'Mã không có trong danh mục' : 'Mã đọc chưa rõ, hãy so với ảnh';
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
