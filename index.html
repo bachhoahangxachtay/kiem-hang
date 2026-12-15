@@ -147,7 +147,8 @@ table.it{width:100%;border-collapse:collapse}
 </style>
 <section id="tab-cat" role="tabpanel" hidden>
   <div class="hd"><h2>Danh mục mã hàng</h2></div>
-  <p class="mut" style="margin:0 0 8px">Danh mục có sẵn từ file giá lên đơn. App dùng để hiện tên đúng và tự sửa mã đọc sai; mã lạ không có trong danh mục sẽ bị tô vàng. Sửa tên ở đây nếu muốn tên ngắn hơn. Danh mục được giữ lại khi bấm Làm mới.</p>
+  <p class="mut" style="margin:0 0 8px">Danh mục 635 mã lấy từ file item code. App chỉ quét mã hàng rồi lấy tên ở đây; mã đọc chưa rõ hoặc không có trong danh mục sẽ bị tô vàng. Sửa tên ở đây nếu muốn tên ngắn hơn. Danh mục được giữ lại khi bấm Làm mới.</p>
+  <label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0 12px;font-size:15px;cursor:pointer"><input type="checkbox" id="chk" style="width:22px;height:22px;min-height:0;flex:none;margin-top:2px"><span><b>Đối chiếu tên trên phiếu</b><br><span class="mut">Đọc thêm tên sản phẩm trên phiếu để bắt mã đọc nhầm sang mã khác. Chậm hơn một chút.</span></span></label>
   <input id="catQ" type="search" placeholder="Tìm mã hoặc tên sản phẩm…" aria-label="Tìm trong danh mục" style="margin:4px 0 6px"><div class="mut" id="catNote" style="font-size:14px;margin-bottom:4px"></div>
   <div id="cat"></div>
 </section>
@@ -182,7 +183,7 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = n => (n || 0).toLocaleString('vi-VN');
 const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-const S = { phieu: new Map(), sp: new Map(), open: new Set(), img: new Map(), queue: [], busy: false, loaded: false, tab: 'tot', layout: ls.get('khck.layout', null) };
+const S = { phieu: new Map(), sp: new Map(), open: new Set(), img: new Map(), queue: [], busy: false, loaded: false, tab: 'tot', layout: ls.get('khck.layout', null), check: ls.get('khck.check', false) };
 let db = null;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 3200); }
 
@@ -366,8 +367,9 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { readVAT: true, alwaysName: true, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
+  const r = await PL.readInvoice(G, ocr, { readVAT: true, alwaysName: S.check, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
+  if (!S.check) for (const it of r.items) if (it.code.length === 6 && it.codeConf < 85) { it.codeOk = false; it.note = 'Mã đọc chưa rõ, hãy so với ảnh'; }
   fixCodes(r.items);
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
   let img = '';
@@ -452,6 +454,8 @@ document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.bod
 document.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); addFiles(e.dataTransfer.files); });
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setTab(b.dataset.tab));
 $('#catQ').addEventListener('input', () => renderCat());
+$('#chk').checked = !!S.check;
+$('#chk').addEventListener('change', e => { S.check = e.target.checked; ls.set('khck.check', S.check); toast(S.check ? 'Đã bật đối chiếu tên' : 'Chỉ quét mã hàng, tên lấy từ danh mục'); });
 
 const cardOf = el => { const c = el.closest('details.card'); return c && [c.dataset.id, S.phieu.get(c.dataset.id)]; };
 const clone = p => JSON.parse(JSON.stringify(p));
