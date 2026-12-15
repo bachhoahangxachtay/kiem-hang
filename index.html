@@ -153,6 +153,7 @@ table.it{width:100%;border-collapse:collapse}
   <div id="cat"></div>
 </section>
 <p class="tip">Chụp cả tờ phiếu để app đọc được số phiếu (Số HĐ VAT, nếu không thấy thì dùng số SO). Mỗi số phiếu chỉ được tính một lần, mã hàng trùng ở nhiều phiếu sẽ được cộng dồn. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
+<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 15/12 · 09:50</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -322,7 +323,7 @@ async function ocr(G, o) {
 function fileToGray(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), im = new Image();
-    im.onload = () => { const s = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
+    im.onload = () => { const s = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
       const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h); URL.revokeObjectURL(url);
       res(PL.gray(x.getImageData(0, 0, w, h).data, w, h)); };
     im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Không mở được ảnh này')); };
@@ -348,7 +349,7 @@ function fixCodes(items) {
     if (it.alt && it.alt.length === 6 && set.has(it.alt) && it.alt !== it.code && !cands.includes(it.alt)) cands.push(it.alt);
     it.inCat = set.has(it.code);
     // mọi mã đều bắt đầu bằng "1": đọc ra 5 số vì mất số 1 đầu (dính đường kẻ) thì thêm lại
-    if (!it.inCat && it.code.length === 5 && set.has('1' + it.code)) { it.code = '1' + it.code; it.inCat = true; if (it.codeConf >= 85) it.codeOk = true; continue; }
+    if (!it.inCat && it.code.length === 5 && set.has('1' + it.code)) { it.code = '1' + it.code; it.inCat = true; if (it.same || it.codeConf >= 85) { it.codeOk = true; it.alt = ''; } continue; }
     if (!nm || nm.length < 4) {
       if (!it.inCat && cands.length === 1) { it.note = 'Mã đọc được ' + it.code + ', đã sửa theo danh mục'; it.code = cands[0]; it.inCat = true; it.codeOk = false; }
       else if (!it.inCat) it.note = 'Mã không có trong danh mục';

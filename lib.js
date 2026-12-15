@@ -56,13 +56,16 @@
     // bỏ các đốm chạm mép (mảnh đường kẻ, chữ của ô bên cạnh)
     const lab = new Int32Array(w * h), keep = [0]; let id = 0; const st = [];
     for (let i = 0; i < b.length; i++) {
-      if (!b[i] || lab[i]) continue; id++; let edge = false, n = 0, minY = h, maxY = 0; st.push(i); lab[i] = id;
+      if (!b[i] || lab[i]) continue; id++; let edge = false, n = 0, minY = h, maxY = 0, minX = w, maxX = 0; st.push(i); lab[i] = id;
       while (st.length) {
-        const p = st.pop(), x = p % w, y = (p - x) / w; n++; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        const p = st.pop(), x = p % w, y = (p - x) / w; n++; if (y < minY) minY = y; if (y > maxY) maxY = y; if (x < minX) minX = x; if (x > maxX) maxX = x;
         if ((x === 0 && !side.l) || y === 0 || (x === w - 1 && !side.r) || y === h - 1) edge = true;
         for (const q of [p - 1, p + 1, p - w, p + w]) if (q >= 0 && q < b.length && b[q] && !lab[q] && Math.abs((q % w) - x) <= 1) { lab[q] = id; st.push(q); }
       }
-      keep[id] = !edge && n >= 6 && (maxY - minY) >= h * 0.18;
+      const ch = maxY - minY + 1, cw = maxX - minX + 1;
+      // mảnh đường kẻ dọc: cao gần bằng ô, rất mảnh → bỏ
+      // mảnh đường kẻ: nét dọc rất mảnh (chữ số "1" thật có tỉ lệ ngang/cao từ 0,25 trở lên)
+      keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12);
     }
     let ink = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
     for (let i = 0; i < b.length; i++) if (b[i] && keep[lab[i]]) { ink++; const x = i % w, y = (i - x) / w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -90,6 +93,19 @@
     const g = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = G.g[y * w + x]; if (d === 1) g[x * h + (h - 1 - y)] = v; else g[(w - 1 - x) * h + y] = v; }
     return { g, width: h, height: w };
+  };
+  // cắt ô (toạ độ trên ảnh đã nắn R) nhưng lấy điểm ảnh từ ảnh gốc G0 độ phân giải cao
+  PL.cellHi = function (G0, k, deg, Gw, Gh, x0, y0, w, h, m) {
+    const W = Math.max(1, Math.round(w * m)), H = Math.max(1, Math.round(h * m)), g = new Uint8Array(W * H);
+    const t = deg * Math.PI / 180, c = Math.abs(deg) < 0.05 ? 1 : Math.cos(t), sn = Math.abs(deg) < 0.05 ? 0 : Math.sin(t), cx0 = Gw / 2, cy0 = Gh / 2, w0 = G0.width, h0 = G0.height;
+    for (let v = 0; v < H; v++) for (let u = 0; u < W; u++) {
+      const dx = x0 + u / m - cx0, dy = y0 + v / m - cy0, X = (cx0 + dx * c - dy * sn) / k, Y = (cy0 + dx * sn + dy * c) / k;
+      const xi = Math.floor(X), yi = Math.floor(Y);
+      if (xi < 0 || yi < 0 || xi >= w0 - 1 || yi >= h0 - 1) { g[v * W + u] = 255; continue; }
+      const fx = X - xi, fy = Y - yi, i = yi * w0 + xi;
+      g[v * W + u] = (G0.g[i] * (1 - fx) + G0.g[i + 1] * fx) * (1 - fy) + (G0.g[i + w0] * (1 - fx) + G0.g[i + w0 + 1] * fx) * fy;
+    }
+    return { g, width: W, height: H };
   };
   PL.toPGM = function (G) {
     const head = 'P5\n' + G.width + ' ' + G.height + '\n255\n', out = new Uint8Array(head.length + G.g.length);
@@ -325,6 +341,7 @@
     opt = opt || {}; const codeLen = opt.codeLen || 6, step = opt.onStep || (async () => {}), known = opt.known || new Set();
     const MX = opt.maxDim || 1600; let G = PL.scale(G0, Math.min(1, MX / Math.max(G0.width, G0.height)));
     if (Math.max(G.width, G.height) < 1200) G = PL.scale(G, 1200 / Math.max(G.width, G.height));
+    const kG = G.width / G0.width, hiM = kG < 0.95 ? Math.min(2, 1 / kG) : 1;
     await step('Nắn thẳng ảnh');
     const sm = PL.scale(G, Math.min(1, 700 / G.width)), ang = PL.skew(PL.adaptiveBin(sm));
     let a2 = ang, R = PL.rotate(G, ang), B = PL.adaptiveBin(R), L = PL.lines(B);
@@ -378,7 +395,7 @@
     const cellImg = (r, c) => { const x0 = r.xs[c], x1 = r.xs[c + 1]; return PL.crop(R, x0 + 2, r.y0 + 2, x1 - x0 - 4, r.y1 - r.y0 - 4); };
     const read = async (r, c, psm, wl, clean, tgt) => {
       if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
-      let im = clean ? PL.crop(R, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
+      let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4, hiM) : PL.crop(R, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
       if (!clean) return ocr(im, { psm, wl, digits });
       im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length }); if (!im) return { text: '', confidence: 100, empty: true };
@@ -408,7 +425,7 @@
       let q = qt.empty ? null : PL.toInt(qt.text), qOk = q != null && q > 0 && (qt.confidence || 0) >= 70;
       if (!qOk && !qt.empty) { const qt2 = await read(r, col.qty, '6', '0123456789.,', true, 36), q2 = PL.toInt(qt2.text);
         if (q != null && q2 === q && q > 0) qOk = true; else if (q == null && q2 != null && q2 > 0 && (qt2.confidence || 0) >= 70) { q = q2; qt = qt2; qOk = true; } }
-      const it = { code, alt: alt && alt !== code ? alt : '', codeConf: Math.round(Math.max(cd.confidence, cd2.confidence || 0)), codeOk: agree || (code.length === codeLen && d1 === d2),
+      const it = { code, same: d1 === d2, alt: alt && alt !== code ? alt : '', codeConf: Math.round(Math.max(cd.confidence, cd2.confidence || 0)), codeOk: agree || (code.length === codeLen && d1 === d2),
         qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: qOk, name: '', unit: '' };
       out.items.push(it);
       const needName = !!opt.alwaysName || !known.has(code) || !agree, needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;

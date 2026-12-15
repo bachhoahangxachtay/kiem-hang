@@ -1,5 +1,5 @@
 // Lưu sẵn các file của app để mở nhanh và dùng được khi không có mạng.
-const CACHE = 'kiem-hang-v8';
+const CACHE = 'kiem-hang-v9';
 const FILES = ['./', 'index.html', 'lib.js', 'catalog.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/wrap.js',
   'ocr/core/tesseract-core-lstm.wasm.js', 'ocr/core/tesseract-core-simd-lstm.wasm.js',
