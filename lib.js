@@ -379,12 +379,13 @@
       const it = { code, codeConf: Math.round(cd.confidence), codeOk: digits.length === codeLen && cd.confidence >= 70,
         qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: q != null && q > 0 && (qt.confidence || 0) >= 70, name: '', unit: '' };
       out.items.push(it);
-      if (!known.has(code)) later.push([it, r]);
+      const needName = !!opt.alwaysName || !known.has(code), needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;
+      if (needName || needUnit) later.push([it, r, needName, needUnit]);
     }
     await step(opt.readSO ? 'Đọc số SO' : 'Đọc tên hàng');
-    const namesP = (async () => { for (const [it, r] of later) {
-      it.name = ((await read(r, col.desc, '6', '')).text || '').replace(/\s+/g, ' ').trim();
-      it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();
+    const namesP = (async () => { for (const [it, r, nn, nu] of later) {
+      if (nn) it.name = ((await read(r, col.desc, '6', '')).text || '').replace(/\s+/g, ' ').trim();
+      if (nu) it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();
     } })();
     [out.so] = await Promise.all([soP, namesP]);
     out.R = R; out.tableBox = { x0: tmpl[0], x1: tmpl[tmpl.length - 1], y0: tbl[0].y0, y1: tbl[tbl.length - 1].y1 };

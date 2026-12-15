@@ -147,7 +147,8 @@ table.it{width:100%;border-collapse:collapse}
 </style>
 <section id="tab-cat" role="tabpanel" hidden>
   <div class="hd"><h2>Danh mục mã hàng</h2></div>
-  <p class="mut" style="margin:0 0 8px">App tự thêm mã mới khi đọc phiếu. Đặt tên ngắn (ví dụ “Kem đánh răng 70g”) để bảng tổng dễ đọc. Danh mục được giữ lại khi bấm Làm mới.</p>
+  <p class="mut" style="margin:0 0 8px">Danh mục có sẵn từ file giá lên đơn. App dùng để hiện tên đúng và tự sửa mã đọc sai; mã lạ không có trong danh mục sẽ bị tô vàng. Sửa tên ở đây nếu muốn tên ngắn hơn. Danh mục được giữ lại khi bấm Làm mới.</p>
+  <input id="catQ" type="search" placeholder="Tìm mã hoặc tên sản phẩm…" aria-label="Tìm trong danh mục" style="margin:4px 0 6px"><div class="mut" id="catNote" style="font-size:14px;margin-bottom:4px"></div>
   <div id="cat"></div>
 </section>
 <p class="tip">Chụp cả tờ phiếu để app đọc được số SO. Mỗi SO chỉ được tính một lần, mã hàng trùng ở nhiều phiếu sẽ được cộng dồn. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
@@ -171,6 +172,7 @@ body.over .dock{background:var(--mint)}
 </main>
 
 <script src="lib.js"></script>
+<script src="catalog.js"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
@@ -215,8 +217,10 @@ async function initStore() {
 const soOf = p => p.so || p.no || '';
 const phieuList = () => [...S.phieu.entries()].sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
 const UNIT_OK = new Set(['Cái', 'Lọ/Chai', 'Chai', 'Hộp', 'Tuýp', 'Bộ', 'Gói', 'Chiếc', 'Thùng', 'Cuộn', 'Vỉ', 'Túi', 'Hũ', 'Cây']);
-const catName = s => (s ? (s.edited ? s.short : (s.name || s.short)) : '') || '';
-const spName = c => { const n = catName(S.sp.get(c)); if (n) return n; for (const p of S.phieu.values()) for (const i of p.items) if (i.c === c && i.n) return i.n; return ''; };
+const CAT = window.CATALOG || {};
+const catName = (s, c) => (s && s.edited ? s.short : (c && CAT[c]) || (s ? (s.name || s.short) : '')) || '';
+const allCodes = () => new Set([...Object.keys(CAT), ...S.sp.keys()]);
+const spName = c => { const n = catName(S.sp.get(c), c); if (n) return n; for (const p of S.phieu.values()) for (const i of p.items) if (i.c === c && i.n) return i.n; return ''; };
 const spUnit = c => { const s = S.sp.get(c) || {}; return s.unit && (s.unitEdited || UNIT_OK.has(s.unit)) ? s.unit : ''; };
 const needCheck = p => p.items.filter(i => i.f).length + (soOf(p) ? 0 : 1);
 function totals() {
@@ -248,7 +252,7 @@ function cardHTML(id, p) {
     <div><label for="so-${esc(id)}">Số SO (đơn đặt hàng)</label><input id="so-${esc(id)}" class="f-so so-in${so ? '' : ' miss'}" value="${esc(so)}" placeholder="SOHCM…" autocapitalize="characters"></div>
     ${img ? `<div class="zw"><img src="${img}" alt="Ảnh bảng hàng của phiếu ${esc(so)}" title="Chạm để phóng to"></div>` : ''}
     <div class="scroll"><table class="it"><thead><tr><th>Mã hàng</th><th>Sản phẩm</th><th>SL</th><th></th></tr></thead><tbody>
-    ${p.items.map((i, k) => `<tr data-i="${k}" class="${i.f ? 'w' : ''}"><td class="code"><input class="f-c" inputmode="numeric" value="${esc(i.c)}" aria-label="Mã hàng dòng ${k + 1}"></td><td class="nm">${esc(spName(i.c) || i.n || '')}${spUnit(i.c) ? ' <span class="mut">· ' + esc(spUnit(i.c)) + '</span>' : ''}</td><td class="qty"><input class="f-q" inputmode="numeric" value="${i.q == null ? '' : esc(i.q)}" aria-label="Số lượng dòng ${k + 1}"></td><td class="x"><button type="button" class="xb" data-act="rm" aria-label="Xoá dòng ${k + 1}">×</button></td></tr>`).join('')}
+    ${p.items.map((i, k) => `<tr data-i="${k}" class="${i.f ? 'w' : ''}"><td class="code"><input class="f-c" inputmode="numeric" value="${esc(i.c)}" aria-label="Mã hàng dòng ${k + 1}"></td><td class="nm">${esc(spName(i.c) || i.n || '')}${spUnit(i.c) ? ' <span class="mut">· ' + esc(spUnit(i.c)) + '</span>' : ''}${i.f && i.note ? '<small style="display:block;color:var(--warn)">' + esc(i.note) + '</small>' : ''}</td><td class="qty"><input class="f-q" inputmode="numeric" value="${i.q == null ? '' : esc(i.q)}" aria-label="Số lượng dòng ${k + 1}"></td><td class="x"><button type="button" class="xb" data-act="rm" aria-label="Xoá dòng ${k + 1}">×</button></td></tr>`).join('')}
     </tbody></table></div>
     <div class="acts"><button type="button" data-act="add">+ Thêm dòng</button><span class="sp"></span><button type="button" class="del" data-act="del">Xoá phiếu</button><button type="button" class="pri" data-act="ok">Đúng rồi</button></div>
   </div>`;
@@ -275,8 +279,10 @@ function renderList() {
 function renderCat() {
   const box = $('#cat'), act = document.activeElement;
   if (act && box.contains(act)) return;
-  const codes = [...S.sp.keys()].sort();
-  box.innerHTML = codes.length ? codes.map(c => { const s = S.sp.get(c); return `<div class="cat" data-c="${esc(c)}"><b>${esc(c)}</b><input class="f-sn" value="${esc(catName(s))}" aria-label="Tên mã ${esc(c)}"><input class="u f-su" value="${esc(spUnit(c))}" placeholder="ĐVT" aria-label="Đơn vị mã ${esc(c)}"></div>`; }).join('') : '<div class="empty">Chưa có mã hàng nào.</div>';
+  const qy = PL.norm($('#catQ').value.trim());
+  const codes = [...allCodes()].sort().filter(c => !qy || c.includes(qy) || PL.norm(spName(c)).includes(qy));
+  $('#catNote').textContent = allCodes().size + ' mã hàng' + (qy ? ' · tìm thấy ' + codes.length : '');
+  box.innerHTML = codes.length ? codes.map(c => { const s = S.sp.get(c); return `<div class="cat" data-c="${esc(c)}"><b>${esc(c)}</b><input class="f-sn" value="${esc(catName(s, c))}" aria-label="Tên mã ${esc(c)}"><input class="u f-su" value="${esc(spUnit(c))}" placeholder="ĐVT" aria-label="Đơn vị mã ${esc(c)}"></div>`; }).join('') : '<div class="empty">Chưa có mã hàng nào.</div>';
 }
 function renderQueue() {
   $('#q').innerHTML = S.queue.map((q, k) => `<div class="qi ${q.st}">${q.st === 'run' || q.st === 'wait' ? '<span class="spin" aria-hidden="true"></span>' : ''}<span class="nm"><b>${esc(q.title || q.label)}</b><small>${esc(q.msg || '')}</small></span>${q.st === 'dup' ? `<button type="button" data-q="${k}" data-act="replace">Thay phiếu cũ</button><button type="button" data-q="${k}" data-act="skip">Bỏ qua</button>` : ''}${q.st === 'done' && q.id ? `<button type="button" data-q="${k}" data-act="see">Xem</button>` : ''}${q.st === 'err' || q.st === 'skip' ? `<button type="button" data-q="${k}" data-act="hide" aria-label="Ẩn">Ẩn</button>` : ''}</div>`).join('');
@@ -326,9 +332,32 @@ const UNITS = [[/^cai/, 'Cái'], [/^lo\/?ch/, 'Lọ/Chai'], [/^chai/, 'Chai'], [
 function normUnit(u) { const n = PL.norm(u).replace(/[^a-z\/]/g, ''); for (const [r, v] of UNITS) if (r.test(n)) return v; return ''; }
 function cleanName(s) { const t = (s || '').replace(/[|_]{2,}/g, ' ').split(/\s+/).filter(Boolean).map(x => x.replace(/(?<=\p{L})[.,;:|]+$/u, '')).filter(Boolean); while (t.length > 1 && /^([a-zà-ỹ]{1,2}|\d|[^\p{L}\d]+)$/u.test(t[t.length - 1])) t.pop(); return t.join(' ').replace(/^[^\p{L}\d]+/u, ''); }
 const shortOf = n => n;
+// so tên: chuỗi 3 ký tự giống nhau (bỏ dấu, bỏ khoảng trắng)
+const tri = t => { t = PL.norm(t).replace(/[^a-z0-9]/g, ''); const m = new Map(); for (let i = 0; i + 3 <= t.length; i++) { const g = t.substr(i, 3); m.set(g, (m.get(g) || 0) + 1); } return [m, Math.max(0, t.length - 2)]; };
+function sim(a, b) { const [A, na] = tri(a), [B, nb] = tri(b); if (!na || !nb) return 0; let c = 0; for (const [g, k] of A) c += Math.min(k, B.get(g) || 0); const lo = Math.min(na, nb); return lo >= 6 ? c / lo * Math.min(1, 0.75 + 0.25 * lo / Math.max(na, nb)) : 2 * c / (na + nb); }
 function fixCodes(items) {
-  const codes = [...S.sp.keys()];
-  for (const it of items) { if (it.code.length === 6 || !it.code) continue; const m = codes.filter(c => c.endsWith(it.code) || c.startsWith(it.code)); if (m.length === 1) { it.code = m[0]; it.codeOk = false; } }
+  const set = allCodes(), codes = [...set];
+  const dist = (a, b) => { let d = 0; for (let i = 0; i < 6; i++) if (a[i] !== b[i]) d++; return d; };
+  for (const it of items) {
+    const nm = cleanName(it.name); it.note = '';
+    let cands = [];
+    if (it.code.length === 6) cands = codes.filter(c => c !== it.code && dist(c, it.code) <= 1);
+    else if (it.code.length === 5) cands = codes.filter(c => c.endsWith(it.code) || c.startsWith(it.code));
+    else if (it.code.length === 7) cands = codes.filter(c => c === it.code.slice(1) || c === it.code.slice(0, 6));
+    it.inCat = set.has(it.code);
+    if (!nm || nm.length < 4) {
+      if (!it.inCat && cands.length === 1) { it.note = 'Mã đọc được ' + it.code + ', đã sửa theo danh mục'; it.code = cands[0]; it.inCat = true; it.codeOk = false; }
+      else if (!it.inCat) it.note = 'Mã không có trong danh mục';
+      continue;
+    }
+    const s0 = it.inCat ? sim(nm, spName(it.code)) : 0;
+    let best = null, bs = 0;
+    for (const c of cands) { const v = sim(nm, spName(c)); if (v > bs) { bs = v; best = c; } }
+    if (s0 < 0.5 && bs < 0.6) for (const c of codes) { if (c === it.code) continue; const v = sim(nm, spName(c)); if (v >= 0.8 && v > bs) { bs = v; best = c; } }
+    if (it.inCat && s0 >= 0.5 && s0 >= bs - 0.02) continue;
+    if (best && bs >= 0.6 && bs > s0 + 0.05) { it.note = 'Mã đọc được ' + it.code + ', đã sửa theo tên sản phẩm'; it.code = best; it.inCat = true; it.codeOk = false; continue; }
+    it.codeOk = false; it.note = it.inCat ? 'Tên trên phiếu không khớp danh mục, hãy kiểm tra mã' : 'Mã không có trong danh mục';
+  }
 }
 
 async function processOne(q) {
@@ -337,7 +366,7 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { readSO: true, layout: S.layout, known: new Set([...S.sp.keys()].filter(c => catName(S.sp.get(c)) && spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
+  const r = await PL.readInvoice(G, ocr, { readSO: true, alwaysName: true, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
   fixCodes(r.items);
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
@@ -348,17 +377,17 @@ async function processOne(q) {
   }
   for (const it of r.items) {
     const known = S.sp.get(it.code), nm = cleanName(it.name), un = normUnit(it.unit);
-    if (!known) { if (it.codeOk && (nm || un)) save('sp', it.code, { name: nm, short: nm, unit: un }); }
+    if (!known) { if ((it.codeOk || CAT[it.code]) && (CAT[it.code] ? un : (nm || un))) save('sp', it.code, CAT[it.code] ? { unit: un } : { name: nm, short: nm, unit: un }); }
     else {
       const upd = { ...known }; let ch = false;
-      if (!catName(known) && nm) { upd.name = nm; upd.short = nm; delete upd.edited; ch = true; }
+      if (!catName(known, it.code) && nm) { upd.name = nm; upd.short = nm; delete upd.edited; ch = true; }
       else if (!known.edited && nm && known.short && known.short !== known.name && (known.name || '').startsWith(known.short)) { upd.short = upd.name; ch = true; }
       if (!spUnit(it.code) && un) { upd.unit = un; delete upd.unitEdited; ch = true; }
       if (ch) save('sp', it.code, upd);
     }
   }
   q.doc = { so: r.so || '', at: Date.now(), fk: q.fk, ok: false,
-    items: r.items.map(it => ({ c: it.code, q: it.qty, n: cleanName(it.name), f: it.codeOk && it.qtyOk && (S.sp.has(it.code) || it.codeConf >= 90) ? 0 : 1 })) };
+    items: r.items.map(it => ({ c: it.code, q: it.qty, n: cleanName(it.name), f: it.codeOk && it.qtyOk && it.inCat ? 0 : 1, ...(it.note ? { note: it.note } : {}) })) };
   q.img = img; q.title = r.so || 'Chưa đọc được số SO';
   const dup = findSO(r.so) || [...S.phieu.entries()].find(([, p]) => p.fk && p.fk === q.fk);
   if (dup) { q.st = 'dup'; q.dupId = dup[0]; q.msg = (r.so ? 'SO này' : 'Ảnh này') + ' đã quét rồi, không cộng lần nữa.'; return; }
@@ -422,6 +451,7 @@ document.addEventListener('dragover', e => { e.preventDefault(); document.body.c
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); addFiles(e.dataTransfer.files); });
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setTab(b.dataset.tab));
+$('#catQ').addEventListener('input', () => renderCat());
 
 const cardOf = el => { const c = el.closest('details.card'); return c && [c.dataset.id, S.phieu.get(c.dataset.id)]; };
 const clone = p => JSON.parse(JSON.stringify(p));
@@ -430,7 +460,7 @@ document.addEventListener('change', e => {
   if (t.closest('details.card')) {
     const [id, p0] = cardOf(t); if (!p0) return; const p = clone(p0), tr = t.closest('tr'), k = tr ? +tr.dataset.i : -1;
     if (t.classList.contains('f-so')) { const v = t.value.trim().toUpperCase().replace(/\s+/g, ''); if (findSO(v, id)) { toast('SO ' + v + ' đã có rồi, không lưu trùng'); t.value = soOf(p0); return; } p.so = v; delete p.no; }
-    else if (t.classList.contains('f-c') && k >= 0) { p.items[k].c = t.value.replace(/\D/g, ''); p.items[k].f = 0; if (p.items[k].c && !S.sp.has(p.items[k].c)) save('sp', p.items[k].c, { name: p.items[k].n || '', short: shortOf(p.items[k].n || ''), unit: '' }); }
+    else if (t.classList.contains('f-c') && k >= 0) { p.items[k].c = t.value.replace(/\D/g, ''); p.items[k].f = 0; if (p.items[k].c && !allCodes().has(p.items[k].c)) save('sp', p.items[k].c, { name: p.items[k].n || '', short: shortOf(p.items[k].n || ''), unit: '' }); }
     else if (t.classList.contains('f-q') && k >= 0) { p.items[k].q = PL.toInt(t.value); p.items[k].f = p.items[k].q == null ? 1 : 0; }
     else return;
     save('phieu', id, p); return;
