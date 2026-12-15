@@ -135,12 +135,13 @@
     return { b, width: w, height: h };
   };
   // độ dốc (dy/dx) làm các dòng chữ / đường kẻ ngang nằm thẳng nhất
-  PL.skew = function (B) {
+  PL.skew = function (B, range) {
+    range = range || 10;
     const { b, width: w, height: h } = B, pts = [];
     for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 2) if (b[y * w + x]) pts.push(x, y);
     const score = s => { const off = Math.ceil(Math.abs(s) * w) + 2, bins = new Float64Array(h + 2 * off); for (let i = 0; i < pts.length; i += 2) bins[Math.round(pts[i + 1] - pts[i] * s) + off]++; let t = 0; for (const v of bins) t += v * v; return t; };
     let best = 0, bs = -1;
-    for (let a = -10; a <= 10; a += 0.25) { const s = Math.tan(a * Math.PI / 180), v = score(s); if (v > bs) { bs = v; best = a; } }
+    for (let a = -range; a <= range; a += 0.25) { const s = Math.tan(a * Math.PI / 180), v = score(s); if (v > bs) { bs = v; best = a; } }
     let fine = best; for (let a = best - 0.25; a <= best + 0.25; a += 0.05) { const v = score(Math.tan(a * Math.PI / 180)); if (v > bs) { bs = v; fine = a; } }
     return fine; // độ
   };
@@ -343,7 +344,7 @@
     if (Math.max(G.width, G.height) < 1200) G = PL.scale(G, 1200 / Math.max(G.width, G.height));
     const kG = G.width / G0.width, hiM = kG < 0.95 ? Math.min(2, 1 / kG) : 1;
     await step('Nắn thẳng ảnh');
-    const sm = PL.scale(G, Math.min(1, 700 / G.width)), ang = PL.skew(PL.adaptiveBin(sm));
+    const sm = PL.scale(G, Math.min(1, 700 / G.width)), ang = PL.skew(PL.adaptiveBin(sm), opt.wide ? 20 : 10);
     let a2 = ang, R = PL.rotate(G, ang), B = PL.adaptiveBin(R), L = PL.lines(B);
     // nắn lần hai theo chính các đường kẻ ngang dài của bảng
     const long = L.H.filter(l => l.len > R.width * 0.3).sort((p, q) => q.len - p.len).slice(0, 8);
@@ -376,6 +377,7 @@
       : opt.readSO ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
     const lay = opt.layout, sig = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0]; return xs.map(x => (x - xs[0]) / w); };
     if (lay && lay.col) for (const g of cands) { const s = sig(g); if (s.length === lay.sig.length && s.every((v, i) => Math.abs(v - lay.sig[i]) < 0.03)) { tbl = g; col = { ...lay.col }; out.cached = true; break; } }
+    if (!tbl && opt.fixedCols) { const g8 = cands.find(g => g[0].xs.length >= 9); if (g8) { tbl = g8; col = { code: 1, desc: 2, unit: 3, qty: 4 }; } }
     if (!tbl) for (const g of cands.slice(0, 4)) {
       await step('Đọc tiêu đề bảng');
       let c = await readHead(g[0]);
@@ -385,7 +387,7 @@
     // không đọc được tiêu đề: bảng hàng của mẫu phiếu có 8 cột (TT, Mã hàng, Diễn giải, ĐV, SL, Đơn giá, CK, Thành tiền)
     if (!tbl) { const g8 = cands.find(g => g[0].xs.length >= 9); if (g8) { tbl = g8; col = {}; } }
     if (!tbl) { const g1 = groups.filter(g => g[0].xs.length >= 4).sort((x, y) => y.length - x.length)[0]; if (g1) { tbl = g1; col = {}; start = 0; } }
-    if (!tbl) { await soP; if (!opt.turned) for (const d of [1, -1, 2]) { const r2 = await PL.readInvoice(PL.rot90(G0, d), ocr, { ...opt, turned: true }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
+    if (!tbl) { await soP; if (!opt.turned) for (const [d, wide] of [[0, true], [2, false], [1, false], [-1, false]]) { const r2 = await PL.readInvoice(d ? PL.rot90(G0, d) : G0, ocr, { ...opt, turned: true, wide, layout: null }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
     const n = tbl[0].xs.length - 1;
     if (col.code == null) col.code = n >= 8 ? 1 : (col.desc != null ? col.desc - 1 : 0);
     if (col.desc == null) col.desc = col.code + 1;
@@ -428,7 +430,7 @@
       const it = { code, same: d1 === d2, alt: alt && alt !== code ? alt : '', codeConf: Math.round(Math.max(cd.confidence, cd2.confidence || 0)), codeOk: agree || (code.length === codeLen && d1 === d2),
         qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: qOk, name: '', unit: '' };
       out.items.push(it);
-      const needName = !!opt.alwaysName || !known.has(code) || !agree, needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;
+      const needName = !opt.noName && (!!opt.alwaysName || !known.has(code) || !agree), needUnit = !opt.noName && (opt.knownUnit ? !opt.knownUnit.has(code) : needName);
       if (needName || needUnit) later.push([it, r, needName, needUnit]);
     }
     await step(opt.readVAT || opt.readSO ? 'Đọc số phiếu' : 'Đọc tên hàng');
@@ -437,6 +439,15 @@
       if (nu) it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();
     } })();
     [out.so] = await Promise.all([soP, namesP]);
+    // không có mã nào hợp lệ (đọc nhầm bảng thông tin, ảnh ngược đầu hoặc nghiêng nhiều): thử nắn rộng hơn và xoay ảnh
+    const nValid = out.items.filter(it => !opt.isValid || opt.isValid(it.code)).length;
+    if (!nValid && !opt.turned) {
+      for (const [d, wide] of [[0, true], [2, false], [1, false], [-1, false]]) {
+        const r2 = await PL.readInvoice(d ? PL.rot90(G0, d) : G0, ocr, { ...opt, turned: true, wide, layout: null });
+        if (r2.items.some(it => !opt.isValid || opt.isValid(it.code))) return r2;
+      }
+      if (opt.isValid) { out.items = []; out.warn.unshift('Không đọc được mã hàng nào có trong danh mục. Hãy chụp lại thẳng, đúng chiều phiếu, thấy rõ bảng hàng.'); }
+    }
     out.R = R; out.tableBox = { x0: tmpl[0], x1: tmpl[tmpl.length - 1], y0: tbl[0].y0, y1: tbl[tbl.length - 1].y1 };
     return out;
   };

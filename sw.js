@@ -1,7 +1,7 @@
 // Bộ nhớ đệm của app: dùng được khi không có mạng, và tự lấy bản mới khi có mạng.
 // - File app (giao diện, xử lý ảnh, danh mục): lấy bản mới từ mạng trước; mạng chậm quá 3 giây hoặc mất mạng thì dùng bản đã lưu.
 // - File bộ đọc chữ (nặng, gần như không đổi): dùng bản đã lưu ngay, nếu chưa có thì tải về.
-const CACHE = 'kiem-hang-v12';
+const CACHE = 'kiem-hang-v13';
 const APP = ['./', 'index.html', 'lib.js', 'catalog.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const OCR = ['ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/wrap.js',
   'ocr/core/tesseract-core-lstm.wasm.js', 'ocr/core/tesseract-core-simd-lstm.wasm.js', 'lang/vie.js', 'lang/eng.js'];
