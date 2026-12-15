@@ -214,8 +214,10 @@ async function initStore() {
 // ---------- Tổng hợp ----------
 const soOf = p => p.so || p.no || '';
 const phieuList = () => [...S.phieu.entries()].sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
-const spName = c => { const s = S.sp.get(c); return (s && (s.short || s.name)) || ''; };
-const spUnit = c => (S.sp.get(c) || {}).unit || '';
+const UNIT_OK = new Set(['Cái', 'Lọ/Chai', 'Chai', 'Hộp', 'Tuýp', 'Bộ', 'Gói', 'Chiếc', 'Thùng', 'Cuộn', 'Vỉ', 'Túi', 'Hũ', 'Cây']);
+const catName = s => (s ? (s.edited ? s.short : (s.name || s.short)) : '') || '';
+const spName = c => { const n = catName(S.sp.get(c)); if (n) return n; for (const p of S.phieu.values()) for (const i of p.items) if (i.c === c && i.n) return i.n; return ''; };
+const spUnit = c => { const s = S.sp.get(c) || {}; return s.unit && (s.unitEdited || UNIT_OK.has(s.unit)) ? s.unit : ''; };
 const needCheck = p => p.items.filter(i => i.f).length + (soOf(p) ? 0 : 1);
 function totals() {
   const m = new Map();
@@ -274,7 +276,7 @@ function renderCat() {
   const box = $('#cat'), act = document.activeElement;
   if (act && box.contains(act)) return;
   const codes = [...S.sp.keys()].sort();
-  box.innerHTML = codes.length ? codes.map(c => { const s = S.sp.get(c); return `<div class="cat" data-c="${esc(c)}"><b>${esc(c)}</b><input class="f-sn" value="${esc(s.short || s.name || '')}" aria-label="Tên mã ${esc(c)}"><input class="u f-su" value="${esc(s.unit || '')}" placeholder="ĐVT" aria-label="Đơn vị mã ${esc(c)}"></div>`; }).join('') : '<div class="empty">Chưa có mã hàng nào.</div>';
+  box.innerHTML = codes.length ? codes.map(c => { const s = S.sp.get(c); return `<div class="cat" data-c="${esc(c)}"><b>${esc(c)}</b><input class="f-sn" value="${esc(catName(s))}" aria-label="Tên mã ${esc(c)}"><input class="u f-su" value="${esc(spUnit(c))}" placeholder="ĐVT" aria-label="Đơn vị mã ${esc(c)}"></div>`; }).join('') : '<div class="empty">Chưa có mã hàng nào.</div>';
 }
 function renderQueue() {
   $('#q').innerHTML = S.queue.map((q, k) => `<div class="qi ${q.st}">${q.st === 'run' || q.st === 'wait' ? '<span class="spin" aria-hidden="true"></span>' : ''}<span class="nm"><b>${esc(q.title || q.label)}</b><small>${esc(q.msg || '')}</small></span>${q.st === 'dup' ? `<button type="button" data-q="${k}" data-act="replace">Thay phiếu cũ</button><button type="button" data-q="${k}" data-act="skip">Bỏ qua</button>` : ''}${q.st === 'done' && q.id ? `<button type="button" data-q="${k}" data-act="see">Xem</button>` : ''}${q.st === 'err' || q.st === 'skip' ? `<button type="button" data-q="${k}" data-act="hide" aria-label="Ẩn">Ẩn</button>` : ''}</div>`).join('');
@@ -321,9 +323,9 @@ function fileToGray(file) {
   });
 }
 const UNITS = [[/^cai/, 'Cái'], [/^lo\/?ch/, 'Lọ/Chai'], [/^chai/, 'Chai'], [/^hop/, 'Hộp'], [/^tuyp/, 'Tuýp'], [/^bo$/, 'Bộ'], [/^goi/, 'Gói'], [/^chiec/, 'Chiếc'], [/^thung/, 'Thùng'], [/^cuon/, 'Cuộn'], [/^vi$/, 'Vỉ'], [/^tui/, 'Túi'], [/^hu/, 'Hũ'], [/^cay/, 'Cây']];
-function normUnit(u) { const n = PL.norm(u).replace(/[^a-z\/]/g, ''); for (const [r, v] of UNITS) if (r.test(n)) return v; return (u || '').replace(/[^\p{L}\/ ]/gu, '').trim(); }
+function normUnit(u) { const n = PL.norm(u).replace(/[^a-z\/]/g, ''); for (const [r, v] of UNITS) if (r.test(n)) return v; return ''; }
 function cleanName(s) { const t = (s || '').replace(/[|_]{2,}/g, ' ').split(/\s+/).filter(Boolean).map(x => x.replace(/(?<=\p{L})[.,;:|]+$/u, '')).filter(Boolean); while (t.length > 1 && /^([a-zà-ỹ]{1,2}|\d|[^\p{L}\d]+)$/u.test(t[t.length - 1])) t.pop(); return t.join(' ').replace(/^[^\p{L}\d]+/u, ''); }
-const shortOf = n => { const i = n.indexOf(' - '); return i > 1 && i < 30 ? n.slice(0, i) : n; };
+const shortOf = n => n;
 function fixCodes(items) {
   const codes = [...S.sp.keys()];
   for (const it of items) { if (it.code.length === 6 || !it.code) continue; const m = codes.filter(c => c.endsWith(it.code) || c.startsWith(it.code)); if (m.length === 1) { it.code = m[0]; it.codeOk = false; } }
@@ -335,7 +337,7 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { readSO: true, layout: S.layout, known: new Set(S.sp.keys()), onStep: async s => { set(s + '…'); await tick(); } });
+  const r = await PL.readInvoice(G, ocr, { readSO: true, layout: S.layout, known: new Set([...S.sp.keys()].filter(c => catName(S.sp.get(c)) && spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
   fixCodes(r.items);
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
@@ -346,8 +348,14 @@ async function processOne(q) {
   }
   for (const it of r.items) {
     const known = S.sp.get(it.code), nm = cleanName(it.name), un = normUnit(it.unit);
-    if (!known && it.codeOk) save('sp', it.code, { name: nm, short: shortOf(nm), unit: un });
-    else if (known && !known.unit && un) save('sp', it.code, { ...known, unit: un });
+    if (!known) { if (it.codeOk && (nm || un)) save('sp', it.code, { name: nm, short: nm, unit: un }); }
+    else {
+      const upd = { ...known }; let ch = false;
+      if (!catName(known) && nm) { upd.name = nm; upd.short = nm; delete upd.edited; ch = true; }
+      else if (!known.edited && nm && known.short && known.short !== known.name && (known.name || '').startsWith(known.short)) { upd.short = upd.name; ch = true; }
+      if (!spUnit(it.code) && un) { upd.unit = un; delete upd.unitEdited; ch = true; }
+      if (ch) save('sp', it.code, upd);
+    }
   }
   q.doc = { so: r.so || '', at: Date.now(), fk: q.fk, ok: false,
     items: r.items.map(it => ({ c: it.code, q: it.qty, n: cleanName(it.name), f: it.codeOk && it.qtyOk && (S.sp.has(it.code) || it.codeConf >= 90) ? 0 : 1 })) };
@@ -428,7 +436,7 @@ document.addEventListener('change', e => {
     save('phieu', id, p); return;
   }
   const cat = t.closest('.cat');
-  if (cat) { const c = cat.dataset.c, s = { ...(S.sp.get(c) || {}) }; if (t.classList.contains('f-sn')) { s.short = t.value.trim(); if (!s.name) s.name = s.short; } else s.unit = t.value.trim(); save('sp', c, s); }
+  if (cat) { const c = cat.dataset.c, s = { ...(S.sp.get(c) || {}) }; if (t.classList.contains('f-sn')) { s.short = t.value.trim(); s.edited = true; if (!s.name) s.name = s.short; } else { s.unit = t.value.trim(); s.unitEdited = true; } save('sp', c, s); }
 });
 document.addEventListener('click', e => {
   if (e.target.matches('.zw img')) { e.target.classList.toggle('z'); return; }
