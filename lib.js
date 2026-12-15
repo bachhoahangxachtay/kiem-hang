@@ -65,7 +65,7 @@
       const ch = maxY - minY + 1, cw = maxX - minX + 1;
       // mảnh đường kẻ dọc: cao gần bằng ô, rất mảnh → bỏ
       // mảnh đường kẻ: nét dọc rất mảnh (chữ số "1" thật có tỉ lệ ngang/cao từ 0,25 trở lên)
-      keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12);
+      keep[id] = !edge && n >= 6 && ch >= h * 0.18 && !(side.minH && ch < side.minH) && !(ch > h * 0.68 && cw < Math.max(5, w * 0.1)) && !(cw <= 3 && cw / ch < 0.12);
     }
     let ink = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
     for (let i = 0; i < b.length; i++) if (b[i] && keep[lab[i]]) { ink++; const x = i % w, y = (i - x) / w; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -397,10 +397,12 @@
     const cellImg = (r, c) => { const x0 = r.xs[c], x1 = r.xs[c + 1]; return PL.crop(R, x0 + 2, r.y0 + 2, x1 - x0 - 4, r.y1 - r.y0 - 4); };
     const read = async (r, c, psm, wl, clean, tgt) => {
       if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
-      let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4, hiM) : PL.crop(R, r.xs[c] - 4, r.y0 + 2, r.xs[c + 1] - r.xs[c] + 8, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
+      // ô mã hàng: cắt rộng sang trái (số "1" đầu nằm sát đường kẻ trái); ô số lượng (canh phải): chỉ cắt rộng sang phải, bên trái cắt gọn trong ô để không dính chữ cột ĐV
+      const isQty = wl !== '0123456789', cx0 = isQty ? r.xs[c] + 3 : r.xs[c] - 4, cw0 = r.xs[c + 1] + 4 - cx0;
+      let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4, hiM) : PL.crop(R, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
       if (!clean) return ocr(im, { psm, wl, digits });
-      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length }); if (!im) return { text: '', confidence: 100, empty: true };
+      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && digitH ? digitH * 0.6 : 0 }); if (!im) return { text: '', confidence: 100, empty: true };
       if (wl === '0123456789') digitH = im.inkH;
       const one = wl !== '0123456789' && PL.looksLikeOne(im, digitH);
       const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, (tgt || 30) / im.inkH))), { psm, wl, digits });
