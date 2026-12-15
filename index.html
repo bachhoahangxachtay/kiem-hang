@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Kiểm hàng chuyển kho</title>
-<meta name="description" content="Ứng dụng chụp hóa đơn giao hàng, tự đọc số SO, mã hàng và số lượng rồi cộng tổng theo từng mã hàng khi chuyển hàng từ kho công ty xuống kho online. Đọc chữ trên ảnh ngay trong trình duyệt, không dùng AI; mỗi số SO chỉ được tính một lần, có nút làm mới để bắt đầu lượt kiểm mới. Giao diện đen trắng với một ô xanh bạc hà làm nổi con số tổng, nút chụp cố định ở đáy màn hình như một app quét mã.">
+<meta name="description" content="Ứng dụng chụp hóa đơn giao hàng, tự đọc số phiếu (số HĐ VAT), mã hàng và số lượng rồi cộng tổng theo từng mã hàng khi chuyển hàng từ kho công ty xuống kho online. Đọc chữ trên ảnh ngay trong trình duyệt, không dùng AI; mỗi số SO chỉ được tính một lần, có nút làm mới để bắt đầu lượt kiểm mới. Giao diện đen trắng với một ô xanh bạc hà làm nổi con số tổng, nút chụp cố định ở đáy màn hình như một app quét mã.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -73,7 +73,7 @@ input{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgrou
 <section class="sum" aria-label="Tóm tắt">
   <div class="field"><span>Tổng số lượng đã quét</span><b class="num" id="hTotal">0</b></div>
   <div class="side">
-    <div><b class="num" id="hP">0</b><span>phiếu SO</span></div>
+    <div><b class="num" id="hP">0</b><span>phiếu</span></div>
     <div><b class="num" id="hC">0</b><span>mã hàng</span></div>
     <div id="hWrow"><b class="num" id="hW">0</b><span>ô cần kiểm tra</span></div>
   </div>
@@ -151,7 +151,7 @@ table.it{width:100%;border-collapse:collapse}
   <input id="catQ" type="search" placeholder="Tìm mã hoặc tên sản phẩm…" aria-label="Tìm trong danh mục" style="margin:4px 0 6px"><div class="mut" id="catNote" style="font-size:14px;margin-bottom:4px"></div>
   <div id="cat"></div>
 </section>
-<p class="tip">Chụp cả tờ phiếu để app đọc được số SO. Mỗi SO chỉ được tính một lần, mã hàng trùng ở nhiều phiếu sẽ được cộng dồn. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
+<p class="tip">Chụp cả tờ phiếu để app đọc được số phiếu (Số HĐ VAT, nếu không thấy thì dùng số SO). Mỗi số phiếu chỉ được tính một lần, mã hàng trùng ở nhiều phiếu sẽ được cộng dồn. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -214,7 +214,7 @@ async function initStore() {
 }
 
 // ---------- Tổng hợp ----------
-const soOf = p => p.so || p.no || '';
+const soOf = p => p.vat || p.so || p.no || '';
 const phieuList = () => [...S.phieu.entries()].sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
 const UNIT_OK = new Set(['Cái', 'Lọ/Chai', 'Chai', 'Hộp', 'Tuýp', 'Bộ', 'Gói', 'Chiếc', 'Thùng', 'Cuộn', 'Vỉ', 'Túi', 'Hũ', 'Cây']);
 const CAT = window.CATALOG || {};
@@ -231,7 +231,7 @@ function totals() {
   }
   return [...m.values()].sort((a, b) => b.q - a.q || a.c.localeCompare(b.c));
 }
-const findSO = (so, exceptId) => so && [...S.phieu.entries()].find(([i, p]) => i !== exceptId && soOf(p) === so);
+const findSO = (so, exceptId) => so && [...S.phieu.entries()].find(([i, p]) => i !== exceptId && PL.keyVAT(soOf(p)) === PL.keyVAT(so));
 
 // ---------- Hiển thị ----------
 function renderSum() {
@@ -247,9 +247,9 @@ function renderSum() {
 function cardHTML(id, p) {
   const w = needCheck(p), q = p.items.reduce((a, i) => a + (i.q || 0), 0), img = S.img.get(id), so = soOf(p);
   const t = p.at ? new Date(p.at) : null;
-  return `<summary><span class="so${so ? '' : ' miss'}">${esc(so || 'Chưa có số SO')}</span><span class="sm">${p.items.length} dòng · SL ${fmt(q)}${t ? ' · ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) : ''}</span>${w ? `<span class="badge w">${w} cần kiểm tra</span>` : (p.ok ? '<span class="badge ok">Đã kiểm</span>' : '')}</summary>
+  return `<summary><span class="so${so ? '' : ' miss'}">${esc(so || 'Chưa có số phiếu')}</span><span class="sm">${p.items.length} dòng · SL ${fmt(q)}${t ? ' · ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) : ''}</span>${w ? `<span class="badge w">${w} cần kiểm tra</span>` : (p.ok ? '<span class="badge ok">Đã kiểm</span>' : '')}</summary>
   <div class="body">
-    <div><label for="so-${esc(id)}">Số SO (đơn đặt hàng)</label><input id="so-${esc(id)}" class="f-so so-in${so ? '' : ' miss'}" value="${esc(so)}" placeholder="SOHCM…" autocapitalize="characters"></div>
+    <div><label for="so-${esc(id)}">Số phiếu (Số HĐ VAT hoặc SO)</label><input id="so-${esc(id)}" class="f-so so-in${so ? '' : ' miss'}" value="${esc(so)}" placeholder="261121…" autocapitalize="characters"></div>
     ${img ? `<div class="zw"><img src="${img}" alt="Ảnh bảng hàng của phiếu ${esc(so)}" title="Chạm để phóng to"></div>` : ''}
     <div class="scroll"><table class="it"><thead><tr><th>Mã hàng</th><th>Sản phẩm</th><th>SL</th><th></th></tr></thead><tbody>
     ${p.items.map((i, k) => `<tr data-i="${k}" class="${i.f ? 'w' : ''}"><td class="code"><input class="f-c" inputmode="numeric" value="${esc(i.c)}" aria-label="Mã hàng dòng ${k + 1}"></td><td class="nm">${esc(spName(i.c) || i.n || '')}${spUnit(i.c) ? ' <span class="mut">· ' + esc(spUnit(i.c)) + '</span>' : ''}${i.f && i.note ? '<small style="display:block;color:var(--warn)">' + esc(i.note) + '</small>' : ''}</td><td class="qty"><input class="f-q" inputmode="numeric" value="${i.q == null ? '' : esc(i.q)}" aria-label="Số lượng dòng ${k + 1}"></td><td class="x"><button type="button" class="xb" data-act="rm" aria-label="Xoá dòng ${k + 1}">×</button></td></tr>`).join('')}
@@ -366,7 +366,7 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { readSO: true, alwaysName: true, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
+  const r = await PL.readInvoice(G, ocr, { readVAT: true, alwaysName: true, layout: S.layout, known: new Set([...allCodes()].filter(c => catName(S.sp.get(c), c))), knownUnit: new Set([...allCodes()].filter(c => spUnit(c))), onStep: async s => { set(s + '…'); await tick(); } });
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
   fixCodes(r.items);
   if (!r.items.length) { q.st = 'err'; q.msg = r.warn[0] || 'Không thấy dòng hàng nào. Thử chụp lại thẳng và rõ hơn.'; return; }
@@ -386,11 +386,11 @@ async function processOne(q) {
       if (ch) save('sp', it.code, upd);
     }
   }
-  q.doc = { so: r.so || '', at: Date.now(), fk: q.fk, ok: false,
+  q.doc = { vat: r.vat || '', so: r.so || '', at: Date.now(), fk: q.fk, ok: false,
     items: r.items.map(it => ({ c: it.code, q: it.qty, n: cleanName(it.name), f: it.codeOk && it.qtyOk && it.inCat ? 0 : 1, ...(it.note ? { note: it.note } : {}) })) };
-  q.img = img; q.title = r.so || 'Chưa đọc được số SO';
-  const dup = findSO(r.so) || [...S.phieu.entries()].find(([, p]) => p.fk && p.fk === q.fk);
-  if (dup) { q.st = 'dup'; q.dupId = dup[0]; q.msg = (r.so ? 'SO này' : 'Ảnh này') + ' đã quét rồi, không cộng lần nữa.'; return; }
+  q.img = img; q.title = r.vat || r.so || 'Chưa đọc được số phiếu';
+  const dup = findSO(r.vat || r.so) || [...S.phieu.entries()].find(([, p]) => p.fk && p.fk === q.fk);
+  if (dup) { q.st = 'dup'; q.dupId = dup[0]; q.msg = (r.vat || r.so ? 'Phiếu này' : 'Ảnh này') + ' đã quét rồi, không cộng lần nữa.'; return; }
   addDoc(q);
 }
 function addDoc(q, replaceId) {
@@ -425,7 +425,7 @@ function addFiles(files) {
 // ---------- Copy / Làm mới ----------
 function totalsText() {
   const T = totals(), list = phieuList();
-  return ['Mã hàng\tSản phẩm\tĐVT\tSố lượng', ...T.map(t => [t.c, spName(t.c), spUnit(t.c), t.q].join('\t')), 'Tổng\t\t\t' + T.reduce((a, t) => a + t.q, 0), '', 'Số phiếu SO (' + list.length + '): ' + list.map(([, p]) => soOf(p) || '?').join(', ')].join('\n');
+  return ['Mã hàng\tSản phẩm\tĐVT\tSố lượng', ...T.map(t => [t.c, spName(t.c), spUnit(t.c), t.q].join('\t')), 'Tổng\t\t\t' + T.reduce((a, t) => a + t.q, 0), '', 'Số phiếu (' + list.length + '): ' + list.map(([, p]) => soOf(p) || '?').join(', ')].join('\n');
 }
 async function copyTotals() {
   const txt = totalsText(), box = $('#copyBox');
@@ -459,7 +459,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.closest('details.card')) {
     const [id, p0] = cardOf(t); if (!p0) return; const p = clone(p0), tr = t.closest('tr'), k = tr ? +tr.dataset.i : -1;
-    if (t.classList.contains('f-so')) { const v = t.value.trim().toUpperCase().replace(/\s+/g, ''); if (findSO(v, id)) { toast('SO ' + v + ' đã có rồi, không lưu trùng'); t.value = soOf(p0); return; } p.so = v; delete p.no; }
+    if (t.classList.contains('f-so')) { const v = t.value.trim().toUpperCase().replace(/\s+/g, ''); if (findSO(v, id)) { toast('Phiếu ' + v + ' đã có rồi, không lưu trùng'); t.value = soOf(p0); return; } p.vat = v; delete p.no; }
     else if (t.classList.contains('f-c') && k >= 0) { p.items[k].c = t.value.replace(/\D/g, ''); p.items[k].f = 0; if (p.items[k].c && !allCodes().has(p.items[k].c)) save('sp', p.items[k].c, { name: p.items[k].n || '', short: shortOf(p.items[k].n || ''), unit: '' }); }
     else if (t.classList.contains('f-q') && k >= 0) { p.items[k].q = PL.toInt(t.value); p.items[k].f = p.items[k].q == null ? 1 : 0; }
     else return;
@@ -481,7 +481,7 @@ document.addEventListener('click', e => {
     renderQueue(); return;
   }
   const c = cardOf(b); if (!c || !c[1]) return; const [id, p0] = c, p = clone(p0);
-  if (a === 'ok') { if (!soOf(p)) { toast('Hãy nhập số SO trước'); b.closest('.body').querySelector('.f-so').focus(); return; } p.items.forEach(i => i.f = 0); p.ok = true; S.open.delete(id); save('phieu', id, p); toast('Đã xác nhận ' + soOf(p)); }
+  if (a === 'ok') { if (!soOf(p)) { toast('Hãy nhập số phiếu trước'); b.closest('.body').querySelector('.f-so').focus(); return; } p.items.forEach(i => i.f = 0); p.ok = true; S.open.delete(id); save('phieu', id, p); toast('Đã xác nhận ' + soOf(p)); }
   else if (a === 'add') { p.items.push({ c: '', q: null, n: '', f: 1 }); save('phieu', id, p); }
   else if (a === 'rm') { p.items.splice(+b.closest('tr').dataset.i, 1); save('phieu', id, p); }
   else if (a === 'del') { if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Bấm lần nữa để xoá'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Xoá phiếu'; }, 3000); return; } remove('phieu', id); S.img.delete(id); toast('Đã xoá phiếu'); }

@@ -287,6 +287,19 @@
 
 
 
+
+  // Số HĐ VAT: ô thứ 2 của các hàng ngay phía trên bảng hàng (6 số + 8 chữ/số)
+  PL.keyVAT = t => (t || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/G/g, '6');
+  PL.readVAT = async function (R, rows, yTop, ocr) {
+    const above = rows.filter(r => r.y1 <= yTop + 5 && r.xs.length >= 3).sort((a, b) => b.y0 - a.y0).slice(0, 6);
+    for (const r of above) {
+      const cell = PL.crop(R, r.xs[1] + 3, r.y0 + 3, r.xs[2] - r.xs[1] - 6, r.y1 - r.y0 - 6); if (!cell) continue;
+      const t = ((await ocr(cell, { psm: '7', wl: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', so: true })).text || '').replace(/\s/g, '').toUpperCase();
+      const m = t.match(/(\d{6}[A-Z0-9]{8})/); if (m) return m[1];
+    }
+    return null;
+  };
+
   PL.matchSO = function (t) {
     const m = (t || '').toUpperCase().replace(/[ \t]+/g, '').match(/S[O0Q]([A-Z]{2,5})([0-9OILSB]{4,8})/);
     return m ? 'SO' + m[1] + m[2].replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8') : null;
@@ -339,7 +352,8 @@
     let tbl = null, col = null, start = 1;
     // SO: bắt đầu ngay, chạy song song trên bộ đọc riêng
     const topG = cands[0] || groups.slice().sort((x, y) => Math.max(...y.map(r => r.xs.length)) - Math.max(...x.map(r => r.xs.length)))[0];
-    const soP = opt.readSO && topG ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
+    const soP = !topG ? Promise.resolve(null) : opt.readVAT ? PL.readVAT(R, rows, topG[0].y0, ocr).then(v => { if (v) { out.vat = v; return null; } return opt.readSO !== false ? PL.readSO(R, topG[0].y0, ocr) : null; }).catch(() => null)
+      : opt.readSO ? PL.readSO(R, topG[0].y0, ocr).catch(() => null) : Promise.resolve(null);
     const lay = opt.layout, sig = g => { const xs = g[0].xs, w = xs[xs.length - 1] - xs[0]; return xs.map(x => (x - xs[0]) / w); };
     if (lay && lay.col) for (const g of cands) { const s = sig(g); if (s.length === lay.sig.length && s.every((v, i) => Math.abs(v - lay.sig[i]) < 0.03)) { tbl = g; col = { ...lay.col }; out.cached = true; break; } }
     if (!tbl) for (const g of cands.slice(0, 4)) { await step('Đọc tiêu đề bảng'); const c = await readHead(g[0]); if (c && (c.qty != null || c.code != null)) { tbl = g; col = c; if (c.qty != null && c.code != null) out.layout = { sig: sig(g), col: c }; break; } }
@@ -382,7 +396,7 @@
       const needName = !!opt.alwaysName || !known.has(code), needUnit = opt.knownUnit ? !opt.knownUnit.has(code) : needName;
       if (needName || needUnit) later.push([it, r, needName, needUnit]);
     }
-    await step(opt.readSO ? 'Đọc số SO' : 'Đọc tên hàng');
+    await step(opt.readVAT || opt.readSO ? 'Đọc số phiếu' : 'Đọc tên hàng');
     const namesP = (async () => { for (const [it, r, nn, nu] of later) {
       if (nn) it.name = ((await read(r, col.desc, '6', '')).text || '').replace(/\s+/g, ' ').trim();
       if (nu) it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();
