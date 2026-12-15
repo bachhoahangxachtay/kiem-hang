@@ -140,9 +140,8 @@
     for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 2) if (b[y * w + x]) pts.push(x, y);
     const score = s => { const off = Math.ceil(Math.abs(s) * w) + 2, bins = new Float64Array(h + 2 * off); for (let i = 0; i < pts.length; i += 2) bins[Math.round(pts[i + 1] - pts[i] * s) + off]++; let t = 0; for (const v of bins) t += v * v; return t; };
     let best = 0, bs = -1;
-    for (let a = -20; a <= 20; a += 0.5) { const s = Math.tan(a * Math.PI / 180), v = score(s); if (v > bs) { bs = v; best = a; } }
-    let mid = best; for (let a = best - 0.5; a <= best + 0.5; a += 0.1) { const v = score(Math.tan(a * Math.PI / 180)); if (v > bs) { bs = v; mid = a; } }
-    let fine = mid; for (let a = mid - 0.1; a <= mid + 0.1; a += 0.025) { const v = score(Math.tan(a * Math.PI / 180)); if (v > bs) { bs = v; fine = a; } }
+    for (let a = -10; a <= 10; a += 0.25) { const s = Math.tan(a * Math.PI / 180), v = score(s); if (v > bs) { bs = v; best = a; } }
+    let fine = best; for (let a = best - 0.25; a <= best + 0.25; a += 0.05) { const v = score(Math.tan(a * Math.PI / 180)); if (v > bs) { bs = v; fine = a; } }
     return fine; // độ
   };
   PL.rotate = function (G, deg) {
@@ -438,8 +437,6 @@
       if (nu) it.unit = ((await read(r, col.unit, '6', '')).text || '').replace(/\s+/g, '').trim();
     } })();
     [out.so] = await Promise.all([soP, namesP]);
-    // tìm thấy bảng nhưng không đọc được dòng nào (thường do ảnh chụp ngược đầu): thử xoay ảnh
-    if (!out.items.length && !opt.turned) { for (const d of [2, 1, -1]) { const r2 = await PL.readInvoice(PL.rot90(G0, d), ocr, { ...opt, turned: true }); if (r2.items.length) return r2; } }
     out.R = R; out.tableBox = { x0: tmpl[0], x1: tmpl[tmpl.length - 1], y0: tbl[0].y0, y1: tbl[tbl.length - 1].y1 };
     return out;
   };
