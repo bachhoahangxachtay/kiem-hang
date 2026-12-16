@@ -556,7 +556,8 @@
   PL.readZones = async function (G0, ocr, zones, opt) {
     opt = opt || {}; const W = G0.width, H = G0.height, isValid = opt.isValid || (() => true), dbg = {}, out = { vat: '', items: [], good: false, dbg, rows: 0 };
     const px = (z, mx, my) => [(z[0] - mx) * W, (z[1] - my) * H, (z[2] + mx) * W, (z[3] + my) * H];
-    // --- Vùng 1: Số HĐ VAT (chữ in hoa + số, một dòng)
+    // --- Vùng 1: Số HĐ VAT (chữ in hoa + số, một dòng) — chạy song song trên bộ đọc riêng
+    const vatTask = (async () => {
     let Zv = PL.zonePrep(G0, px(zones.vat, 0.03, 0.035), 0);
     if (Zv) { Zv = PL.zoneSnap(Zv, (zones.vat[0] + zones.vat[2]) / 2 * W); dbg.vat = Zv;
       const wl = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', cy = ((zones.vat[1] + zones.vat[3]) / 2 * H - Zv.y0) * Zv.k;
@@ -569,7 +570,7 @@
         // 4 lần đọc: ảnh đen trắng + ảnh xám ở 3 cỡ; cần ≥ 3 lần trùng nhau mới chắc
         for (const im of [PL.pad(band, 16), gb, PL.scale(gb, 0.7), PL.scale(gb, 0.5)]) {
           if (!im) continue; const v = PL.vatIn(((await ocr(im, { psm: '7', wl, so: true })).text || ''));
-          if (!v) { if (!got.length && im === gb) break; continue; } got.push(v.slice(0, 14));
+          if (!v) { if (!got.length) break; continue; } got.push(v.slice(0, 14));
           if (got.filter(x => x === got[got.length - 1]).length >= 3) break; }
         if (!got.length) continue;
         const cnt = {}; for (const v of got) cnt[v] = (cnt[v] || 0) + 1; const best = Object.keys(cnt).sort((x, y) => cnt[y] - cnt[x])[0];
@@ -577,16 +578,20 @@
       }
       if (!out.vat && first) out.vat = first;
     }
+    })().catch(() => {});
     // --- Vùng 2, 3: cột Mã hàng và cột Số lượng (chỉ số, đọc cả khối rồi tách từng dòng)
     let Zc = PL.zonePrep(G0, px(zones.code, 0.04, 0.03), 0), Zq = PL.zonePrep(G0, px(zones.qty, 0.04, 0.03), 0);
-    if (!Zc || !Zq) return out;
+    if (!Zc || !Zq) { await vatTask; return out; }
     Zc = PL.zoneSnap(Zc, (zones.code[0] + zones.code[2]) / 2 * W); Zq = PL.zoneSnap(Zq, (zones.qty[0] + zones.qty[2]) / 2 * W); dbg.code = Zc; dbg.qty = Zq;
     const P = 20, linesOf = async (Z, psm, sc) => { const im = PL.pad(sc === 1 ? Z : PL.scale(Z, sc), P), r = await ocr(im, { psm, wl: '0123456789', digits: true, lines: true });
       return (r.lines || []).map(l => ({ t: (l.text || '').replace(/\D/g, ''), cy: Z.y0 + ((l.bbox.y0 + l.bbox.y1) / 2 - P) / sc / Z.k, h: (l.bbox.y1 - l.bbox.y0) / sc / Z.k, conf: l.confidence || 0 })).filter(l => l.t); };
     const codeOf = t => { if (t.length > 6) t = t.slice(-6); if (t.length === 5 && isValid('1' + t)) t = '1' + t; return t.length === 6 ? t : ''; };
-    const [c1, c2] = [await linesOf(Zc, '6', 1), await linesOf(Zc, '4', 1.25)];
+    const c1 = await linesOf(Zc, '6', 1), c2 = [];
     const codes = c1.map(l => ({ ...l, c: codeOf(l.t) })).filter(l => l.c);
-    const [q1, q2] = [await linesOf(Zq, '6', 1), await linesOf(Zq, '4', 1.25)];
+    let q1 = []; const q2 = [];
+    if (codes.length) { const hm = Math.max(...codes.map(l => l.h)), ya = Math.max(Zq.y0, Math.min(...codes.map(l => l.cy)) - hm * 2), yb = Math.min(Zq.y0 + Zq.height / Zq.k, Math.max(...codes.map(l => l.cy)) + hm * 2);
+      const a = Math.round((ya - Zq.y0) * Zq.k), bb = Math.round((yb - Zq.y0) * Zq.k), Zq2 = { ...Zq, ...PL.crop(Zq, 0, a, Zq.width, bb - a), y0: Zq.y0 + a / Zq.k };
+      q1 = await linesOf(Zq2, '6', 1); }
     const near = (L, y, tol) => { let b = null; for (const l of L) if (Math.abs(l.cy - y) < tol && (!b || Math.abs(l.cy - y) < Math.abs(b.cy - y))) b = l; return b; };
     // đọc lại từng ô một cách độc lập: cắt ô từ ảnh xám gốc ngang hàng với dòng, làm sạch riêng ô (ngưỡng Otsu của chính ô, bỏ vệt dính mép, bỏ nét bút)
     const cellRead = async (Z, l, isQty) => {
@@ -633,6 +638,7 @@
       const t = im ? ((await ocr(PL.pad(im, 16), { psm: '6', wl: '', eng: true })).text || '') : '';
       if (!/h[aàáâ]n?g|M[aãà]\s|M[aã]h/i.test(t)) missing = true;
     }
+    await vatTask;
     out.missing = missing || out.rows < out.items.length; out.good = !!out.vatOk && out.items.length > 0 && !out.missing && out.items.every(it => it.codeOk && it.qtyOk);
     return out;
   };

@@ -152,7 +152,7 @@ table.it{width:100%;border-collapse:collapse}
   <div id="cat"></div>
 </section>
 <p class="tip">App chỉ đọc 3 thứ: Số HĐ VAT (đếm số phiếu, mỗi số chỉ tính một lần), Mã hàng (lấy tên sản phẩm từ danh mục) và Số lượng (cộng tổng theo sản phẩm). Bấm “Quét phiếu”, đặt ô Số HĐ VAT vào khung 1, cột Mã hàng vào khung 2, cột Số lượng vào khung 3 rồi chụp; quét liên tục nhiều phiếu được, xong bấm “Xong”. Mở phiếu để xem ảnh đen trắng 3 vùng sau lọc. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
-<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 16/12 · 16:50</p>
+<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 16/12 · 17:05</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -348,7 +348,8 @@ function ensureOCR(onMsg) {
     workerPath: base + 'ocr/wrap.js', workerBlobURL: false, corePath: base + 'ocr/core', langPath: base + 'lang', gzip: true, cacheMethod: 'none',
     logger: m => { if (m.status && /load/.test(m.status) && onMsg) onMsg('Đang tải bộ đọc chữ' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…')); }
   });
-  Wp = (async () => { const [eng, vie, so] = await Promise.all([mk('eng'), mk('vie'), mk('eng')]); W = { vie, eng, so }; return W; })();
+  // chỉ đọc số và chữ in hoa: không cần bộ đọc tiếng Việt (mở app nhanh, nhẹ máy)
+  Wp = (async () => { const [eng, so] = await Promise.all([mk('eng'), mk('eng')]); W = { vie: eng, eng, so }; return W; })();
   Wp.catch(() => { Wp = null; });
   return Wp;
 }
@@ -419,7 +420,7 @@ async function processOne(q) {
   const isValid = c => { const a = allCodes(); return a.has(c) || (c.length === 5 && a.has('1' + c)); };
   const readG = G => PL.readInvoice(G, ocr, { isValid, readVAT: true, readSO: false, noName: true, fixedCols: true, layout: S.layout, onStep: async s => { set(s + '…'); await tick(); } });
   // thấy trọn tờ phiếu trên nền khác màu: nắn thẳng như máy scan; đọc ảnh nắn kém hơn ảnh gốc thì dùng ảnh gốc
-  const big = imgGray(im, 3200), scanned = !!q.file._zones;
+  const big = imgGray(im, 2400), scanned = !!q.file._zones;
   const score = x => (x.vat ? 3 : 0) + x.items.reduce((a, it) => a + (isValid(it.code) ? 2 : 0) + (it.codeOk ? 1 : 0) + (it.qtyOk ? 1 : 0), 0);
   const perfect = x => x.vat && x.items.length && x.items.every(it => isValid(it.code) && it.codeOk && it.qtyOk);
   // 1) đọc theo 3 vùng: Số HĐ VAT, cột Mã hàng, cột Số lượng (vùng theo khung canh lúc quét; ảnh chọn từ máy dùng vùng rộng theo bố cục phiếu)
@@ -433,7 +434,7 @@ async function processOne(q) {
   else if (zItemsOk) {
     // mã và số lượng đã chắc, chỉ Số HĐ VAT chưa chắc: đọc lại riêng Số HĐ theo đường kẻ bảng (nhanh, không đọc lại dòng hàng)
     set('Đọc lại Số HĐ VAT…'); await tick();
-    const rv = await PL.readInvoice(imgGray(im, 2400), ocr, { readVAT: true, readSO: false, noName: true, fixedCols: true, vatOnly: true });
+    const rv = await PL.readInvoice(big, ocr, { readVAT: true, readSO: false, noName: true, fixedCols: true, vatOnly: true });
     r = { vat: rv.vat || z.vat, so: '', items: z.items, warn: [], R: null };
     how = 'Mã hàng và số lượng đọc theo 3 vùng (hai cách khớp nhau); Số HĐ VAT đọc lại theo đường kẻ bảng.';
   }
@@ -441,8 +442,8 @@ async function processOne(q) {
     // 2) chưa chắc: đọc theo đường kẻ bảng (nắn thẳng nếu thấy trọn tờ phiếu) rồi chọn kết quả tốt hơn
     set('Đối chiếu theo bảng…'); await tick();
     const quad = scanned ? null : PL.findDoc(big);
-    r = await readG(quad ? PL.warpDoc(big, quad, 2400) : imgGray(im, 2400));
-    if (quad && !perfect(r)) { set('Đọc lại ảnh gốc…'); const r0 = await readG(imgGray(im, 2400)); if (score(r0) > score(r)) r = r0; }
+    r = await readG(quad ? PL.warpDoc(big, quad, 2400) : big);
+    if (quad && !perfect(r)) { set('Đọc lại ảnh gốc…'); const r0 = await readG(big); if (score(r0) > score(r)) r = r0; }
     how = 'Đọc theo 3 vùng chưa chắc chắn, app đã đối chiếu thêm theo đường kẻ bảng.';
     if (z && z.items.length && score({ vat: z.vat, items: z.items }) > score(r)) { r = { ...r, items: z.items }; if (!r.vat) r.vat = z.vat; how = 'Lấy kết quả đọc theo 3 vùng (tốt hơn đọc theo bảng).'; }
     else if (z && !r.vat && z.vat) r.vat = z.vat;
