@@ -151,8 +151,8 @@ table.it{width:100%;border-collapse:collapse}
   <input id="catQ" type="search" placeholder="Tìm mã hoặc tên sản phẩm…" aria-label="Tìm trong danh mục" style="margin:4px 0 6px"><div class="mut" id="catNote" style="font-size:14px;margin-bottom:4px"></div>
   <div id="cat"></div>
 </section>
-<p class="tip">App chỉ đọc 3 thứ: Số HĐ VAT (đếm số phiếu, mỗi số chỉ tính một lần), Mã hàng (lấy tên sản phẩm từ danh mục) và Số lượng (cộng tổng theo sản phẩm). Chụp cả tờ phiếu, thẳng và đúng chiều. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
-<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 15/12 · 12:00</p>
+<p class="tip">App chỉ đọc 3 thứ: Số HĐ VAT (đếm số phiếu, mỗi số chỉ tính một lần), Mã hàng (lấy tên sản phẩm từ danh mục) và Số lượng (cộng tổng theo sản phẩm). Bấm “Quét phiếu”, canh từ mép trái phiếu tới hết cột Số lượng rồi chụp; quét liên tục nhiều phiếu được, xong bấm “Xong”. Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính điện thoại này (mỗi máy một bảng riêng); ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
+<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 16/12 · 15:00</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -163,8 +163,40 @@ table.it{width:100%;border-collapse:collapse}
 body.over .dock{background:var(--mint)}
 #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;display:none;max-width:90vw;z-index:9;text-align:center}
 </style>
+<style>
+#scan{position:fixed;inset:0;background:#000;z-index:30;display:none;flex-direction:column;color:#fff;touch-action:none}
+#scan.on{display:flex}
+#scan video,#scan .ov{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#scan .ov{pointer-events:none}
+.sc-top{position:relative;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 14px 14px;background:linear-gradient(#000c,#0000)}
+.sc-top button{color:#fff;border-color:#fff;background:#0007}
+.sc-top button[aria-pressed=true]{background:var(--mint);color:#0a0a0a;border-color:var(--mint)}
+.sc-n{font-weight:600;font-size:15px;text-align:center;flex:1}
+.sc-hint{position:relative;margin:auto 16px 0;align-self:center;max-width:520px;text-align:center;background:#000b;border-radius:12px;padding:10px 14px;font-size:15px;font-weight:500}
+.sc-hint.ok{background:var(--mint);color:#0a0a0a}.sc-hint.bad{background:#ffc46b;color:#0a0a0a}
+.sc-bot{position:relative;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:16px 20px calc(env(safe-area-inset-bottom) + 22px);background:linear-gradient(#0000,#000c)}
+.shutter{width:78px;height:78px;border-radius:50%;border:5px solid #fff;background:var(--mint);padding:0;min-height:0;box-shadow:0 0 0 3px #0008}
+.shutter:active{transform:scale(.93)}.shutter:disabled{opacity:.5}
+.sc-th{justify-self:start;width:52px;height:68px;border-radius:8px;border:2px solid #fff;object-fit:cover;background:#222;visibility:hidden}
+.sc-th.on{visibility:visible}
+.sc-done{justify-self:end;color:#0a0a0a;background:#fff;border-color:#fff}
+.sc-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .3s}
+.sc-flash.on{opacity:.75;transition:none}
+.sc-err{position:relative;margin:auto 22px;display:none;flex-direction:column;gap:12px;text-align:center;max-width:460px;align-self:center}
+.sc-err button{color:#fff;border-color:#fff}.sc-err button.pri{background:#fff;color:#0a0a0a}
+#scan.err .sc-err{display:flex}#scan.err .sc-hint,#scan.err .sc-bot,#scan.err #scTorch{display:none}
+</style>
+<div id="scan" role="dialog" aria-modal="true" aria-label="Quét phiếu">
+  <video id="scanV" playsinline muted autoplay></video>
+  <canvas class="ov" id="scanOv" aria-hidden="true"></canvas>
+  <div class="sc-flash" id="scFlash"></div>
+  <div class="sc-top"><button type="button" id="scTorch" aria-pressed="false" hidden>Đèn</button><span class="sc-n" id="scN" aria-live="polite">Quét phiếu</span><button type="button" id="scClose" aria-label="Đóng màn hình quét">Đóng</button></div>
+  <div class="sc-err" id="scErr"><b style="font-size:18px">Không mở được camera trong trang này</b><span id="scErrMsg">Trình duyệt chưa cho phép dùng camera ở đây.</span><button type="button" class="pri" id="scFallback">Chụp bằng camera của máy</button><button type="button" id="scErrClose">Đóng</button></div>
+  <div class="sc-hint" id="scHint" aria-live="polite">Canh từ mép trái phiếu (cột TT, Số HĐ VAT) tới hết cột Số lượng vào khung</div>
+  <div class="sc-bot"><img class="sc-th" id="scTh" alt=""><button type="button" class="shutter" id="scShot" aria-label="Chụp phiếu"></button><button type="button" class="sc-done" id="scDone">Xong</button></div>
+</div>
 <div class="dock"><div>
-  <button class="pri" type="button" id="camBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Chụp phiếu</button>
+  <button class="pri" type="button" id="camBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>Quét phiếu</button>
   <button type="button" id="galBtn">Chọn ảnh</button>
 </div></div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
@@ -321,15 +353,18 @@ async function ocr(G, o) {
   if (o.words) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const x of l.words) words.push(x);
   return { text: data.text || '', confidence: data.confidence || 0, words };
 }
-function fileToGray(file) {
+function loadImg(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), im = new Image();
-    im.onload = () => { const s = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
-      const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h); URL.revokeObjectURL(url);
-      res(PL.gray(x.getImageData(0, 0, w, h).data, w, h)); };
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
     im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Không mở được ảnh này')); };
     im.src = url;
   });
+}
+function imgGray(im, cap) {
+  const s = Math.min(1, cap / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * s), h = Math.round(im.naturalHeight * s);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h);
+  return PL.gray(x.getImageData(0, 0, w, h).data, w, h);
 }
 const UNITS = [[/^cai/, 'Cái'], [/^lo\/?ch/, 'Lọ/Chai'], [/^chai/, 'Chai'], [/^hop/, 'Hộp'], [/^tuyp/, 'Tuýp'], [/^bo$/, 'Bộ'], [/^goi/, 'Gói'], [/^chiec/, 'Chiếc'], [/^thung/, 'Thùng'], [/^cuon/, 'Cuộn'], [/^vi$/, 'Vỉ'], [/^tui/, 'Túi'], [/^hu/, 'Hũ'], [/^cay/, 'Cây']];
 function normUnit(u) { const n = PL.norm(u).replace(/[^a-z\/]/g, ''); for (const [r, v] of UNITS) if (r.test(n)) return v; return ''; }
@@ -371,8 +406,17 @@ async function processOne(q) {
   set('Chuẩn bị bộ đọc chữ…');
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
-  const G = await fileToGray(q.file);
-  const r = await PL.readInvoice(G, ocr, { isValid: c => { const a = allCodes(); return a.has(c) || (c.length === 5 && a.has('1' + c)); }, readVAT: true, readSO: false, noName: true, fixedCols: true, layout: S.layout, onStep: async s => { set(s + '…'); await tick(); } });
+  const im = await loadImg(q.file);
+  const isValid = c => { const a = allCodes(); return a.has(c) || (c.length === 5 && a.has('1' + c)); };
+  const readG = G => PL.readInvoice(G, ocr, { isValid, readVAT: true, readSO: false, noName: true, fixedCols: true, layout: S.layout, onStep: async s => { set(s + '…'); await tick(); } });
+  // thấy trọn tờ phiếu trên nền khác màu: nắn thẳng như máy scan; đọc ảnh nắn kém hơn ảnh gốc thì dùng ảnh gốc
+  const big = imgGray(im, 3200), quad = PL.findDoc(big);
+  let r = await readG(quad ? PL.warpDoc(big, quad, 2400) : imgGray(im, 2400));
+  if (quad) {
+    const score = x => (x.vat ? 3 : 0) + x.items.reduce((a, it) => a + (isValid(it.code) ? 2 : 0) + (it.codeOk ? 1 : 0) + (it.qtyOk ? 1 : 0), 0);
+    const perfect = x => x.vat && x.items.length && x.items.every(it => isValid(it.code) && it.codeOk && it.qtyOk);
+    if (!perfect(r)) { set('Đọc lại ảnh gốc…'); const r0 = await readG(imgGray(im, 2400)); if (score(r0) > score(r)) r = r0; }
+  }
   if (r.layout) { S.layout = r.layout; ls.set('khck.layout', r.layout); }
   for (const it of r.items) if (!it.codeOk && it.alt) it.note = 'Hai lần đọc ra ' + it.code + ' và ' + it.alt + ', hãy so với ảnh';
   fixCodes(r.items);
@@ -452,7 +496,101 @@ $('#resetGo').addEventListener('click', async () => {
 });
 
 // ---------- Sự kiện ----------
-$('#camBtn').addEventListener('click', () => $('#cam').click());
+// ---------- Quét phiếu: camera ngay trong app ----------
+const SC = { stream: null, track: null, timer: 0, n: 0, sh: [], quad: null, busy: false, torch: false };
+const scSmall = document.createElement('canvas'), scFull = [document.createElement('canvas'), document.createElement('canvas')];
+function scHint(t, cls) { const h = $('#scHint'); if (h.textContent !== t) h.textContent = t; h.className = 'sc-hint' + (cls ? ' ' + cls : ''); }
+function scCount() { $('#scN').textContent = SC.n ? 'Đã quét ' + SC.n + ' phiếu' : 'Quét phiếu'; }
+async function openScan() {
+  const el = $('#scan'); el.classList.add('on'); el.classList.remove('err'); document.body.style.overflow = 'hidden';
+  SC.n = 0; SC.sh = []; SC.quad = null; scCount(); $('#scTh').classList.remove('on'); $('#scShot').disabled = true;
+  scHint('Đang mở camera…');
+  try { history.pushState({ scan: 1 }, ''); } catch (e) {}
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scErr('Trình duyệt này không cho mở camera trong trang.');
+  try {
+    SC.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+  } catch (e) {
+    return scErr(e && e.name === 'NotAllowedError' ? 'Camera chưa được cho phép. Bạn có thể cho phép trong cài đặt trình duyệt, hoặc chụp bằng camera của máy.' : 'Trang này chưa dùng được camera trực tiếp.');
+  }
+  if (!el.classList.contains('on')) { stopStream(); return; }
+  const v = $('#scanV'); v.srcObject = SC.stream; try { await v.play(); } catch (e) {}
+  SC.track = SC.stream.getVideoTracks()[0];
+  try { const c = SC.track.getCapabilities ? SC.track.getCapabilities() : {};
+    if (c.focusMode && c.focusMode.includes('continuous')) await SC.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    $('#scTorch').hidden = !c.torch; } catch (e) {}
+  $('#scShot').disabled = false;
+  scHint('Canh từ mép trái phiếu (cột TT, Số HĐ VAT) tới hết cột Số lượng vào khung');
+  clearInterval(SC.timer); SC.timer = setInterval(scanTick, 300);
+}
+function scErr(msg) { $('#scErrMsg').textContent = msg; $('#scan').classList.add('err'); stopStream(); }
+function stopStream() { clearInterval(SC.timer); if (SC.stream) SC.stream.getTracks().forEach(t => t.stop()); SC.stream = null; SC.track = null; SC.torch = false; $('#scTorch').setAttribute('aria-pressed', 'false'); const v = $('#scanV'); v.srcObject = null; }
+function closeScan(fromPop) {
+  if (!$('#scan').classList.contains('on')) return;
+  stopStream(); $('#scan').classList.remove('on', 'err'); document.body.style.overflow = '';
+  const o = $('#scanOv'); o.getContext('2d').clearRect(0, 0, o.width, o.height);
+  if (!fromPop && history.state && history.state.scan) { try { history.back(); } catch (e) {} }
+  if (SC.n) toast('Đã quét ' + SC.n + ' phiếu, app đang đọc');
+}
+// khung hiển thị: video phủ kín màn hình (object-fit: cover)
+function scMap() { const v = $('#scanV'), W = v.clientWidth, H = v.clientHeight, vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh); return { W, H, vw, vh, s, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2 }; }
+function scanTick() {
+  const v = $('#scanV'); if (!SC.stream || v.readyState < 2 || !v.videoWidth) return;
+  const m = scMap(), f = Math.min(1, 360 / Math.max(m.vw, m.vh)), w = Math.round(m.vw * f), h = Math.round(m.vh * f);
+  scSmall.width = w; scSmall.height = h; const x = scSmall.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, w, h);
+  const G = PL.gray(x.getImageData(0, 0, w, h).data, w, h), sh = PL.sharpness(G), q = PL.findDoc(G);
+  SC.sh.push(sh); if (SC.sh.length > 10) SC.sh.shift();
+  SC.quad = q ? q.map(([a, b]) => [a / f * m.s + m.ox, b / f * m.s + m.oy]) : null;
+  const best = Math.max(...SC.sh), blurry = SC.sh.length >= 4 && sh < best * 0.6;
+  // vẽ khung canh phiếu, hoặc viền tờ phiếu đã tìm thấy
+  const o = $('#scanOv'), dpr = window.devicePixelRatio || 1; if (o.width !== Math.round(m.W * dpr)) { o.width = Math.round(m.W * dpr); o.height = Math.round(m.H * dpr); }
+  const c = o.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, m.W, m.H); c.lineWidth = 4; c.lineJoin = 'round';
+  if (SC.quad) { c.strokeStyle = '#b8f5d0'; c.fillStyle = 'rgba(184,245,208,.16)'; c.beginPath(); SC.quad.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b)); c.closePath(); c.fill(); c.stroke(); }
+  else { const mx = m.W * 0.06, top = 90, bot = m.H - 200, L = 28; c.strokeStyle = 'rgba(255,255,255,.9)'; c.beginPath();
+    for (const [a, b, dx, dy] of [[mx, top, 1, 1], [m.W - mx, top, -1, 1], [m.W - mx, bot, -1, -1], [mx, bot, 1, -1]]) { c.moveTo(a, b + dy * L); c.lineTo(a, b); c.lineTo(a + dx * L, b); }
+    c.stroke(); }
+  if (SC.busy) return;
+  if (blurry) scHint('Ảnh đang mờ — giữ yên máy một chút', 'bad');
+  else if (SC.quad) scHint('Đã thấy cả tờ phiếu — bấm chụp, app sẽ tự nắn thẳng', 'ok');
+  else scHint('Canh từ mép trái phiếu (cột TT, Số HĐ VAT) tới hết cột Số lượng vào khung');
+}
+// chụp: lấy khung hình nét nhất trong vài khung liên tiếp (tránh ảnh rung)
+async function scanShot() {
+  const v = $('#scanV'); if (SC.busy || !SC.stream || !v.videoWidth) return;
+  SC.busy = true; $('#scShot').disabled = true; scHint('Giữ yên…');
+  const fl = $('#scFlash');
+  try {
+    let blob = null;
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (Math.max(vw, vh) < 1600 && 'ImageCapture' in window) { try { blob = await new ImageCapture(SC.track).takePhoto(); } catch (e) { blob = null; } }
+    if (!blob) {
+      let bi = -1, bs = -1; const sm = document.createElement('canvas'), f = Math.min(1, 640 / Math.max(vw, vh));
+      sm.width = Math.round(vw * f); sm.height = Math.round(vh * f); const sx = sm.getContext('2d', { willReadFrequently: true });
+      for (let k = 0; k < 4; k++) {
+        const cv = scFull[bi === 0 ? 1 : 0]; cv.width = vw; cv.height = vh; cv.getContext('2d').drawImage(v, 0, 0, vw, vh);
+        sx.drawImage(cv, 0, 0, sm.width, sm.height); const s = PL.sharpness(PL.gray(sx.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height));
+        if (s > bs) { bs = s; bi = scFull.indexOf(cv); }
+        await new Promise(r => setTimeout(r, 90));
+      }
+      blob = await new Promise(r => scFull[bi].toBlob(r, 'image/jpeg', 0.92));
+    }
+    fl.classList.add('on'); setTimeout(() => fl.classList.remove('on'), 60);
+    if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
+    const file = new File([blob], 'quet-' + Date.now() + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+    addFiles([file]); SC.n++; scCount();
+    const th = $('#scTh'); if (th.dataset.url) URL.revokeObjectURL(th.dataset.url); th.dataset.url = URL.createObjectURL(blob); th.src = th.dataset.url; th.classList.add('on');
+    scHint('Đã chụp phiếu ' + SC.n + ' — app đang đọc. Đặt phiếu tiếp theo', 'ok');
+    await new Promise(r => setTimeout(r, 900));
+  } catch (e) { scHint('Chụp không được, thử lại', 'bad'); }
+  SC.busy = false; $('#scShot').disabled = false;
+}
+$('#camBtn').addEventListener('click', openScan);
+$('#scShot').addEventListener('click', scanShot);
+for (const s of ['#scClose', '#scDone', '#scErrClose']) $(s).addEventListener('click', () => closeScan());
+$('#scFallback').addEventListener('click', () => { closeScan(); $('#cam').click(); });
+$('#scTorch').addEventListener('click', async () => { if (!SC.track) return; SC.torch = !SC.torch; try { await SC.track.applyConstraints({ advanced: [{ torch: SC.torch }] }); } catch (e) { SC.torch = false; } $('#scTorch').setAttribute('aria-pressed', String(SC.torch)); });
+window.addEventListener('popstate', () => closeScan(true));
+document.addEventListener('visibilitychange', () => { if (document.hidden && SC.stream) closeScan(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeScan(); });
 $('#galBtn').addEventListener('click', () => $('#gal').click());
 for (const s of ['#cam', '#gal']) $(s).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
 document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('over'); });
