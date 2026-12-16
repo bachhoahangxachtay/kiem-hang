@@ -334,13 +334,14 @@ function setTab(t) {
   S.tab = t;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.tab === t);
   for (const id of ['tot', 'phieu', 'cat']) $('#tab-' + id).hidden = id !== t;
+  if (t === 'cat') renderCat();
 }
 let rq = 0;
-function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderSum(); renderList(); renderCat(); }); }
+function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderSum(); renderList(); if (S.tab === 'cat') renderCat(); }); }
 
 // ---------- Đọc chữ ----------
-let W = null, Wp = null;
-const wkey = new Map();
+let W = null, Wp = null, Wpool = [];
+const wkey = new Map(), ocrWaiters = [];
 function ensureOCR(onMsg) {
   if (Wp) return Wp;
   const base = new URL('./', location.href).href;
@@ -348,26 +349,54 @@ function ensureOCR(onMsg) {
     workerPath: base + 'ocr/wrap.js', workerBlobURL: false, corePath: base + 'ocr/core', langPath: base + 'lang', gzip: true, cacheMethod: 'none',
     logger: m => { if (m.status && /load/.test(m.status) && onMsg) onMsg('Đang tải bộ đọc chữ' + (m.progress ? ' ' + Math.round(m.progress * 100) + '%' : '…')); }
   });
-  // chỉ đọc số và chữ in hoa: không cần bộ đọc tiếng Việt (mở app nhanh, nhẹ máy)
-  Wp = (async () => { const [eng, so] = await Promise.all([mk('eng'), mk('eng')]); W = { vie: eng, eng, so }; return W; })();
+  // chỉ đọc số và chữ in hoa: dùng 2 worker eng song song cho mọi tác vụ OCR
+  Wp = (async () => {
+    const [eng, so] = await Promise.all([mk('eng'), mk('eng')]);
+    eng._busy = false; so._busy = false;
+    Wpool = [eng, so]; W = { vie: eng, eng, so };
+    return W;
+  })();
   Wp.catch(() => { Wp = null; });
   return Wp;
 }
+function acquireWorker(k, preferIdx) {
+  const idle = Wpool.filter(w => !w._busy);
+  if (idle.length) {
+    const w = idle.find(x => wkey.get(x) === k) || idle[preferIdx < idle.length ? preferIdx : 0];
+    w._busy = true;
+    return Promise.resolve(w);
+  }
+  return new Promise(res => ocrWaiters.push({ k, res }));
+}
+function releaseWorker(w) {
+  if (ocrWaiters.length) {
+    const i = ocrWaiters.findIndex(x => wkey.get(w) === x.k);
+    const next = ocrWaiters.splice(i >= 0 ? i : 0, 1)[0];
+    next.res(w);
+  } else {
+    w._busy = false;
+  }
+}
 function toCanvas(G) { const c = document.createElement('canvas'); c.width = G.width; c.height = G.height; c.getContext('2d').putImageData(new ImageData(PL.toRGBA(G), G.width, G.height), 0, 0); return c; }
 async function ocr(G, o) {
-  const w = o.so ? W.so : (o.digits || o.eng) ? W.eng : W.vie, k = o.psm + '|' + (o.wl || '');
-  if (wkey.get(w) !== k) { await w.setParameters({ tessedit_pageseg_mode: o.psm, tessedit_char_whitelist: o.wl || '' }); wkey.set(w, k); }
-  const { data } = await w.recognize(new Blob([PL.toPGM(G)]), {}, (o.words || o.lines) ? { blocks: true } : {});
-  const words = [], lines = [];
-  if (o.lines) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) lines.push({ text: l.text, bbox: l.bbox, confidence: l.confidence });
-  if (o.words) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const x of l.words) words.push(x);
-  return { text: data.text || '', confidence: data.confidence || 0, words, lines };
+  const k = o.psm + '|' + (o.wl || '');
+  const w = await acquireWorker(k, o.so ? 1 : 0);
+  try {
+    if (wkey.get(w) !== k) { await w.setParameters({ tessedit_pageseg_mode: o.psm, tessedit_char_whitelist: o.wl || '' }); wkey.set(w, k); }
+    const { data } = await w.recognize(new Blob([PL.toPGM(G)]), {}, (o.words || o.lines) ? { blocks: true } : {});
+    const words = [], lines = [];
+    if (o.lines) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) lines.push({ text: l.text, bbox: l.bbox, confidence: l.confidence });
+    if (o.words) for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const x of l.words) words.push(x);
+    return { text: data.text || '', confidence: data.confidence || 0, words, lines };
+  } finally {
+    releaseWorker(w);
+  }
 }
 function loadImg(file) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file), im = new Image();
     im.onload = () => { URL.revokeObjectURL(url); res(im); };
-    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Không mở được ảnh này')); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error(/\.heic$/i.test(file.name) ? 'Trình duyệt này không hỗ trợ ảnh HEIC, hãy đổi sang JPG/PNG' : 'Không mở được ảnh này')); };
     im.src = url;
   });
 }
@@ -417,36 +446,49 @@ async function processOne(q) {
   await ensureOCR(set);
   set('Mở ảnh…'); await tick();
   const im = await loadImg(q.file);
-  const isValid = c => { const a = allCodes(); return a.has(c) || (c.length === 5 && a.has('1' + c)); };
+  const codeSet = allCodes();
+  const isValid = c => codeSet.has(c) || (c.length === 5 && codeSet.has('1' + c));
   const readG = G => PL.readInvoice(G, ocr, { isValid, readVAT: true, readSO: false, noName: true, fixedCols: true, layout: S.layout, onStep: async s => { set(s + '…'); await tick(); } });
-  // thấy trọn tờ phiếu trên nền khác màu: nắn thẳng như máy scan; đọc ảnh nắn kém hơn ảnh gốc thì dùng ảnh gốc
   const big = imgGray(im, 2400), scanned = !!q.file._zones;
   const score = x => (x.vat ? 3 : 0) + x.items.reduce((a, it) => a + (isValid(it.code) ? 2 : 0) + (it.codeOk ? 1 : 0) + (it.qtyOk ? 1 : 0), 0);
-  const perfect = x => x.vat && x.items.length && x.items.every(it => isValid(it.code) && it.codeOk && it.qtyOk);
-  // 1) đọc theo 3 vùng: Số HĐ VAT, cột Mã hàng, cột Số lượng (vùng theo khung canh lúc quét; ảnh chọn từ máy dùng vùng rộng theo bố cục phiếu)
-  set('Đọc 3 vùng…'); await tick();
-  const zones = q.file._zones || { vat: [0.2, 0.15, 0.8, 0.45], code: [0.04, 0.35, 0.28, 0.88], qty: [0.8, 0.35, 0.98, 0.88] };
-  // ảnh chọn từ máy mà không phải khổ dọc (ảnh cắt sát, ảnh ngang): bố cục 3 vùng không áp dụng, đọc theo bảng
-  let z = null; if (scanned || big.height / big.width > 1.15) try { z = await PL.readZones(big, ocr, zones, { isValid, wide: !scanned }); } catch (e) { z = null; }
-  let r, how;
-  const zItemsOk = z && z.items.length && !z.missing && z.items.every(it => it.codeOk && it.qtyOk);
-  if (z && z.good) { r = { vat: z.vat, so: '', items: z.items, warn: [], R: null }; how = 'Đọc theo 3 vùng: hai cách đọc độc lập cho cùng kết quả.'; }
-  else if (zItemsOk) {
-    // mã và số lượng đã chắc, chỉ Số HĐ VAT chưa chắc: đọc lại riêng Số HĐ theo đường kẻ bảng (nhanh, không đọc lại dòng hàng)
-    set('Đọc lại Số HĐ VAT…'); await tick();
-    const rv = await PL.readInvoice(big, ocr, { readVAT: true, readSO: false, noName: true, fixedCols: true, vatOnly: true });
-    r = { vat: rv.vat || z.vat, so: '', items: z.items, warn: [], R: null };
-    how = 'Mã hàng và số lượng đọc theo 3 vùng (hai cách khớp nhau); Số HĐ VAT đọc lại theo đường kẻ bảng.';
-  }
-  else {
-    // 2) chưa chắc: đọc theo đường kẻ bảng (nắn thẳng nếu thấy trọn tờ phiếu) rồi chọn kết quả tốt hơn
-    set('Đối chiếu theo bảng…'); await tick();
-    const quad = scanned ? null : PL.findDoc(big);
+  let z = null, r, how;
+  const zones = q.file._zones;
+  if (scanned) {
+    // 1) ảnh chụp từ khung canh camera: đọc nhanh theo 3 vùng trước
+    set('Đọc 3 vùng…'); await tick();
+    try { z = await PL.readZones(big, ocr, zones, { isValid, wide: false }); } catch (e) { z = null; }
+    const zItemsOk = z && z.items.length && !z.missing && z.items.every(it => it.codeOk && it.qtyOk);
+    if (z && z.good) { r = { vat: z.vat, so: '', items: z.items, warn: [], R: null }; how = 'Đọc theo 3 vùng: hai cách đọc độc lập cho cùng kết quả.'; }
+    else if (zItemsOk) {
+      set('Đọc lại Số HĐ VAT…'); await tick();
+      const rv = await PL.readInvoice(big, ocr, { readVAT: true, readSO: false, noName: true, fixedCols: true, vatOnly: true });
+      r = { vat: rv.vat || z.vat, so: '', items: z.items, warn: [], R: null };
+      how = 'Mã hàng và số lượng đọc theo 3 vùng (hai cách khớp nhau); Số HĐ VAT đọc lại theo đường kẻ bảng.';
+    } else {
+      set('Đối chiếu theo bảng…'); await tick();
+      r = await readG(big);
+      how = 'Đọc theo 3 vùng chưa chắc chắn, app đã đối chiếu thêm theo đường kẻ bảng.';
+      if (z && z.items.length && score({ vat: z.vat, items: z.items }) > score(r)) { r = { ...r, items: z.items }; if (!r.vat) r.vat = z.vat; how = 'Lấy kết quả đọc theo 3 vùng (tốt hơn đọc theo bảng).'; }
+      else if (z && !r.vat && z.vat) r.vat = z.vat;
+    }
+  } else {
+    // 2) ảnh import từ máy: bỏ readZones để tránh đọc sai vùng, đi thẳng vào nắn tờ phiếu + đọc theo bảng
+    set('Tìm bảng hàng…'); await tick();
+    const quad = PL.findDoc(big);
     r = await readG(quad ? PL.warpDoc(big, quad, 2400) : big);
-    if (quad && !perfect(r)) { set('Đọc lại ảnh gốc…'); const r0 = await readG(big); if (score(r0) > score(r)) r = r0; }
-    how = 'Đọc theo 3 vùng chưa chắc chắn, app đã đối chiếu thêm theo đường kẻ bảng.';
-    if (z && z.items.length && score({ vat: z.vat, items: z.items }) > score(r)) { r = { ...r, items: z.items }; if (!r.vat) r.vat = z.vat; how = 'Lấy kết quả đọc theo 3 vùng (tốt hơn đọc theo bảng).'; }
-    else if (z && !r.vat && z.vat) r.vat = z.vat;
+    if (quad) {
+      const nCodeOk = r.items.filter(it => isValid(it.code) && it.codeOk).length;
+      if (!r.items.length || nCodeOk < Math.max(1, r.items.length * 0.5)) {
+        set('Đọc lại ảnh gốc…'); await tick();
+        const r0 = await readG(big);
+        if (score(r0) > score(r)) r = r0;
+      } else if (!r.vat) {
+        set('Đọc lại Số HĐ VAT…'); await tick();
+        const rv = await PL.readInvoice(big, ocr, { readVAT: true, readSO: false, noName: true, fixedCols: true, vatOnly: true });
+        if (rv.vat) r.vat = rv.vat;
+      }
+    }
+    how = 'Đọc trực tiếp theo đường kẻ bảng.';
   }
   // ảnh đen trắng 3 vùng sau lọc để kiểm tra khung canh
   let zimg = null;
@@ -675,7 +717,7 @@ document.addEventListener('click', e => {
   if (a === 'ok') { if (!soOf(p)) { toast('Hãy nhập số phiếu trước'); b.closest('.body').querySelector('.f-so').focus(); return; } p.items.forEach(i => i.f = 0); p.ok = true; S.open.delete(id); save('phieu', id, p); toast('Đã xác nhận ' + soOf(p)); }
   else if (a === 'add') { p.items.push({ c: '', q: null, n: '', f: 1 }); save('phieu', id, p); }
   else if (a === 'rm') { p.items.splice(+b.closest('tr').dataset.i, 1); save('phieu', id, p); }
-  else if (a === 'del') { if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Bấm lần nữa để xoá'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Xoá phiếu'; }, 3000); return; } remove('phieu', id); S.img.delete(id); toast('Đã xoá phiếu'); }
+  else if (a === 'del') { if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Bấm lần nữa để xoá'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Xoá phiếu'; }, 3000); return; } remove('phieu', id); S.img.delete(id); S.zimg.delete(id); S.open.delete(id); toast('Đã xoá phiếu'); }
 });
 
 render();

@@ -30,26 +30,42 @@
     }
     return { g, width: w, height: h };
   };
-  PL.otsu = function (g) {
-    const hist = new Array(256).fill(0); for (const v of g) hist[v]++;
+  PL.otsuHist = function (hist, total) {
     let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
     let sB = 0, wB = 0, best = 0, t = 128;
     for (let i = 0; i < 256; i++) {
-      wB += hist[i]; if (!wB) continue; const wF = g.length - wB; if (!wF) break;
+      wB += hist[i]; if (!wB) continue; const wF = total - wB; if (!wF) break;
       sB += i * hist[i]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
       if (v > best) { best = v; t = i; }
     }
     return t;
   };
+  PL.otsu = function (g) {
+    const hist = new Uint32Array(256); for (let i = 0; i < g.length; i++) hist[g[i]]++;
+    return PL.otsuHist(hist, g.length);
+  };
   // Nhị phân hoá ô số lượng, xoá đường kẻ bảng, thêm lề trắng. Trả null nếu ô trống.
   PL.cleanCell = function (G, side) {
     side = side || {};
-    // bỏ qua phần trắng tinh (ngoài mép ảnh) khi tính ngưỡng sáng/tối
-    const real = G.g.filter(v => v < 255); if (real.length < G.g.length * 0.2) return null;
-    let mn = 255, mx = 0; for (const v of real) { if (v < mn) mn = v; if (v > mx) mx = v; }
+    const { width: w, height: h, g: src } = G, len = src.length;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < len; i++) hist[src[i]]++;
+    const realLen = len - hist[255];
+    if (realLen < 8) return null;
+    let mn = 255, mx = 0;
+    for (let v = 0; v < 255; v++) if (hist[v]) { if (v < mn) mn = v; if (v > mx) mx = v; }
+    // bỏ qua phần trắng tinh (ngoài mép ảnh) khi tính ngưỡng; nếu giấy quá sáng chạm 255 nhưng vẫn có nét mực đậm thì tính trên toàn ô
+    const useAll = realLen < len * 0.2;
+    if (useAll && mn >= 200) return null;
+    if (!useAll && mx - mn < 50) return null;
+    if (useAll) mx = 255;
     if (mx - mn < 50) return null;
-    const t = PL.otsu(real), { width: w, height: h } = G, bgL = Float64Array.from(real).sort()[Math.floor(real.length * 0.7)];
-    const b = new Uint8Array(w * h); for (let i = 0; i < b.length; i++) b[i] = G.g[i] <= t ? 1 : 0;
+    const hUse = useAll ? hist : (() => { const c = Uint32Array.from(hist); c[255] = 0; return c; })();
+    const tot = useAll ? len : realLen;
+    const t = PL.otsuHist(hUse, tot);
+    let acc = 0, bgL = 255, target = Math.floor(tot * 0.7);
+    for (let v = 0; v < 256; v++) { acc += hUse[v]; if (acc > target) { bgL = v; break; } }
+    const b = new Uint8Array(w * h); for (let i = 0; i < b.length; i++) b[i] = src[i] <= t ? 1 : 0;
     // đường kẻ dọc / ngang
     // chỉ xoá các đoạn mực dài liền mạch (nét đường kẻ), giữ lại chữ số nằm sát đường kẻ
     for (let x = 0; x < w; x++) { let s = -1; for (let y = 0; y <= h; y++) { const on = y < h && b[y * w + x]; if (on && s < 0) s = y; if (!on && s >= 0) { if (y - s > h * 0.62) for (let k = s; k < y; k++) b[k * w + x] = 2; s = -1; } } }
@@ -181,11 +197,23 @@
     for (let y = 0; y < h; y++) for (const [a, z] of segs(w, x => b[y * w + x], minH)) raw.push({ y, x0: a, x1: z });
     raw.sort((p, q) => p.y - q.y);
     const acc = (l, r) => { const wgt = r.x1 - r.x0, xm = (r.x0 + r.x1) / 2; l.sw += wgt; l.sy += r.y * wgt; l.sx += xm * wgt; l.sxx += xm * xm * wgt; l.sxy += xm * r.y * wgt; };
-    for (const r of raw) { const l = H.find(l => r.y - l.yb <= 2 && r.x0 < l.x1 && r.x1 > l.x0); if (l) { l.yb = r.y; l.x0 = Math.min(l.x0, r.x0); l.x1 = Math.max(l.x1, r.x1); acc(l, r); } else { const l2 = { yt: r.y, yb: r.y, x0: r.x0, x1: r.x1, sy: 0, sw: 0, sx: 0, sxx: 0, sxy: 0 }; acc(l2, r); H.push(l2); } }
+    let actH = [];
+    for (const r of raw) {
+      actH = actH.filter(l => r.y - l.yb <= 2);
+      const l = actH.find(l => r.x0 < l.x1 && r.x1 > l.x0);
+      if (l) { l.yb = r.y; l.x0 = Math.min(l.x0, r.x0); l.x1 = Math.max(l.x1, r.x1); acc(l, r); }
+      else { const l2 = { yt: r.y, yb: r.y, x0: r.x0, x1: r.x1, sy: 0, sw: 0, sx: 0, sxx: 0, sxy: 0 }; acc(l2, r); H.push(l2); actH.push(l2); }
+    }
     const rawV = [];
     if (B.wantV) for (let x = 0; x < w; x++) for (const [a, z] of segs(h, y => b[y * w + x], minV)) rawV.push({ x, y0: a, y1: z });
     rawV.sort((p, q) => p.x - q.x);
-    for (const r of rawV) { const l = V.find(l => r.x - l.xr <= 2 && r.y0 < l.y1 && r.y1 > l.y0); if (l) { l.xr = r.x; l.y0 = Math.min(l.y0, r.y0); l.y1 = Math.max(l.y1, r.y1); } else V.push({ xl: r.x, xr: r.x, y0: r.y0, y1: r.y1 }); }
+    let actV = [];
+    for (const r of rawV) {
+      actV = actV.filter(l => r.x - l.xr <= 2);
+      const l = actV.find(l => r.y0 < l.y1 && r.y1 > l.y0);
+      if (l) { l.xr = r.x; l.y0 = Math.min(l.y0, r.y0); l.y1 = Math.max(l.y1, r.y1); }
+      else { const l2 = { xl: r.x, xr: r.x, y0: r.y0, y1: r.y1 }; V.push(l2); actV.push(l2); }
+    }
     return { H: H.filter(l => l.yb - l.yt < Math.max(14, (l.x1 - l.x0) * 0.03)).map(l => { const d = l.sw * l.sxx - l.sx * l.sx; return { y: l.sy / l.sw, x0: l.x0, x1: l.x1, slope: d > 0 ? (l.sw * l.sxy - l.sx * l.sy) / d : 0, len: l.x1 - l.x0 }; }), V: V.filter(l => l.xr - l.xl < 14).map(l => ({ x: (l.xl + l.xr) / 2, y0: l.y0, y1: l.y1 })) };
   };
   // Các hàng của bảng có >= minCells ô (đường dọc dò riêng trong từng hàng, chịu được ảnh chụp xiên)
@@ -205,13 +233,21 @@
       const hgt = z.y - a.y; if (hgt > W * 0.25) continue;
       const x0 = Math.max(0, Math.round(Math.min(a.x0, z.x0) - 30)), x1 = Math.min(w - 1, Math.round(Math.max(a.x1, z.x1) + 30));
       const yt = Math.round(a.y + 4), yb = Math.round(z.y - 4), n = yb - yt; if (n < 15) continue;
-      const q = Math.max(3, Math.round(n * 0.15)), win = 2 + Math.round(n * 0.035);
-      const cov = new Float32Array(w);
-      for (let x = x0; x <= x1; x++) {
-        let all = 0, top = 0, bot = 0;
-        for (let y = yt; y < yb; y++) { let hit = 0; for (let k = -win; k <= win; k++) { const xx = x + k; if (xx >= 0 && xx < w && b[y * w + xx]) { hit = 1; break; } } if (hit) { all++; if (y < yt + q) top++; if (y >= yb - q) bot++; } }
-        cov[x] = (top / q > 0.6 && bot / q > 0.6) ? all / n : 0;
+      const q = Math.max(3, Math.round(n * 0.15)), win = 2 + Math.round(n * 0.035), span = x1 - x0 + 1;
+      const allArr = new Int32Array(span), topArr = new Int32Array(span), botArr = new Int32Array(span);
+      for (let y = yt; y < yb; y++) {
+        const row = y * w, isTop = y < yt + q, isBot = y >= yb - q;
+        let cnt = 0;
+        for (let k = Math.max(0, x0 - win); k <= Math.min(w - 1, x0 + win); k++) if (b[row + k]) cnt++;
+        for (let x = x0; x <= x1; x++) {
+          if (cnt > 0) { const idx = x - x0; allArr[idx]++; if (isTop) topArr[idx]++; if (isBot) botArr[idx]++; }
+          const lx = x - win, rx = x + 1 + win;
+          if (lx >= 0 && b[row + lx]) cnt--;
+          if (rx < w && b[row + rx]) cnt++;
+        }
       }
+      const cov = new Float32Array(w);
+      for (let idx = 0; idx < span; idx++) if (topArr[idx] / q > 0.6 && botArr[idx] / q > 0.6) cov[x0 + idx] = allArr[idx] / n;
       const xs = [];
       for (let x = x0; x <= x1; x++) if (cov[x] >= 0.85) { let e = x; while (e + 1 <= x1 && cov[e + 1] >= 0.85) e++; xs.push((x + e) / 2); x = e; }
       const ex0 = Math.max(a.x0, z.x0), ex1 = Math.min(a.x1, z.x1);
@@ -339,7 +375,7 @@
       const cell = PL.crop(R, r.xs[c] + 3, r.y0 + 3, r.xs[c + 1] - r.xs[c] - 6, r.y1 - r.y0 - 6); if (!cell || cell.width < 40) continue;
       for (const [psm, k] of [['7', 1], ['6', 1.35], ['13', 0.8]]) {
         const t = ((await ocr(k === 1 ? cell : PL.scale(cell, k), { psm, wl, so: true })).text || '').replace(/\s/g, '').toUpperCase();
-        const v = PL.vatIn(t); if (!v) break;
+        const v = PL.vatIn(t); if (!v) continue;
         if (v.length === 14) return v; if (!first) first = v.slice(0, 14);
       }
     }
@@ -427,7 +463,7 @@
     // không đọc được tiêu đề: bảng hàng của mẫu phiếu có 8 cột (TT, Mã hàng, Diễn giải, ĐV, SL, Đơn giá, CK, Thành tiền)
     if (!tbl) { const g8 = cands.find(g => g[0].xs.length >= 9); if (g8) { tbl = g8; col = {}; } }
     if (!tbl) { const g1 = groups.filter(g => g[0].xs.length >= 4).sort((x, y) => y.length - x.length)[0]; if (g1) { tbl = g1; col = {}; start = 0; } }
-    if (!tbl) { await soP; if (!opt.turned) for (const [d, wide] of [[0, true], [2, false], [1, false], [-1, false]]) { const r2 = await PL.readInvoice(d ? PL.rot90(G0, d) : G0, ocr, { ...opt, turned: true, wide, layout: null }); if (r2.items.length) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
+    if (!tbl) { await soP; if (!opt.turned) for (const [d, wide] of [[0, true], [2, false], [1, false], [-1, false]]) { const r2 = await PL.readInvoice(d ? PL.rot90(G0, d) : G0, ocr, { ...opt, turned: true, wide, layout: null }); if (r2.items.some(it => !opt.isValid || opt.isValid(it.code))) return r2; } out.warn.push('Không thấy bảng hàng. Hãy chụp thẳng, đủ sáng, thấy rõ các đường kẻ của bảng.'); return out; }
     const n = tbl[0].xs.length - 1;
     if (col.code == null) col.code = n >= 8 ? 1 : (col.desc != null ? col.desc - 1 : 0);
     if (col.desc == null) col.desc = col.code + 1;
@@ -435,56 +471,77 @@
     if (col.qty == null) col.qty = col.unit + 1;
     let digitH = 0;
     const cellImg = (r, c) => { const x0 = r.xs[c], x1 = r.xs[c + 1]; return PL.crop(R, x0 + 2, r.y0 + 2, x1 - x0 - 4, r.y1 - r.y0 - 4); };
-    const read = async (r, c, psm, wl, clean, tgt) => {
-      if (c == null || c < 0 || c + 1 >= r.xs.length) return { text: '', confidence: 0 };
-      // ô mã hàng: cắt rộng sang trái (số "1" đầu nằm sát đường kẻ trái); ô số lượng (canh phải): chỉ cắt rộng sang phải, bên trái cắt gọn trong ô để không dính chữ cột ĐV
+    const prepCell = (r, c, clean, wl, dhOverride) => {
+      if (c == null || c < 0 || c + 1 >= r.xs.length) return { skip: { text: '', confidence: 0 } };
       const isQty = wl !== '0123456789';
-      // cột bị cắt ở mép ảnh (biên ảo): cắt ô tới tận mép ảnh, vì đường kẻ ngang thường hết trước mép ảnh vài điểm
       const cx0 = (c === 0 && r.vl) ? 0 : isQty ? r.xs[c] + 3 : r.xs[c] - 4, cx1 = (c + 2 === r.xs.length && r.vr) ? R.width : r.xs[c + 1] + (isQty ? 1 : 4), cw0 = cx1 - cx0;
-      let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4, hiM) : PL.crop(R, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4)) : cellImg(r, c); if (!im) return { text: '', confidence: 0 };
+      let im = clean ? (hiM > 1 ? PL.cellHi(G0, kG, a2, G.width, G.height, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4, hiM) : PL.crop(R, cx0, r.y0 + 2, cw0, r.y1 - r.y0 - 4)) : cellImg(r, c);
+      if (!im) return { skip: { text: '', confidence: 0 } };
       const digits = !!wl && /^[0-9.,]+$/.test(wl);
-      if (!clean) return ocr(im, { psm, wl, digits });
-      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && digitH ? digitH * 0.6 : 0, ez: Math.round(7 * hiM), pen: isQty }); if (!im) return { text: '', confidence: 100, empty: true };
-      if (wl === '0123456789') digitH = im.medH || im.inkH;
-      const lost = !!im.lost, one = wl !== '0123456789' && !lost && PL.looksLikeOne(im, digitH);
-      const res = await ocr(PL.scale(im, Math.min(4, Math.max(0.3, (tgt || 30) / im.inkH))), { psm, wl, digits });
-      const t = (res.text || '').replace(/\s/g, '');
-      if (one && (t === '' || t === '1' || res.confidence < 60)) return { text: '1', confidence: Math.max(res.confidence, t === '1' ? 95 : 85) };
-      return lost ? { ...res, confidence: Math.min(res.confidence || 0, 40), lost: true } : res;
+      if (!clean) return { im, digits, wl };
+      const dh = dhOverride || digitH;
+      im = PL.cleanCell(im, { l: r.vl && c === 0, r: r.vr && c + 2 === r.xs.length, minH: isQty && dh ? dh * 0.6 : 0, ez: Math.round(7 * hiM), pen: isQty });
+      if (!im) return { skip: { text: '', confidence: 100, empty: true } };
+      const medH = im.medH || im.inkH;
+      if (wl === '0123456789' && !digitH) digitH = medH;
+      const lost = !!im.lost, one = wl !== '0123456789' && !lost && PL.looksLikeOne(im, dh);
+      return { im, digits, wl, lost, one, medH };
     };
+    const runPrep = async (p, psm, tgt) => {
+      if (p.skip) return p.skip;
+      const im = p.im.inkH ? PL.scale(p.im, Math.min(4, Math.max(0.3, (tgt || 30) / p.im.inkH))) : p.im;
+      const res = await ocr(im, { psm, wl: p.wl, digits: p.digits });
+      const t = (res.text || '').replace(/\s/g, '');
+      if (p.one && (t === '' || t === '1' || res.confidence < 60)) return { text: '1', confidence: Math.max(res.confidence, t === '1' ? 95 : 85) };
+      return p.lost ? { ...res, confidence: Math.min(res.confidence || 0, 40), lost: true } : res;
+    };
+    const read = async (r, c, psm, wl, clean, tgt, dh) => runPrep(prepCell(r, c, clean, wl, dh), psm, tgt);
     const tmpl = tbl[0].xs;
-    const later = [];
+    const norm6 = t => { const d = (t || '').replace(/\D/g, ''); return d.length > codeLen ? d.slice(-codeLen) : d; };
+    const fill = (d, r) => { if (!(col.code === 0 && r.vl && opt.isValid) || d.length >= codeLen || d.length < 4) return d; const m = ['1', '10'].map(p => p + d).filter(c => c.length === codeLen && opt.isValid(c)); return m.length === 1 ? m[0] : d; };
+    // chuẩn bị trước kích thước chữ số từng dòng để có thể chạy song song trên 2 worker
+    const preps = [];
     for (let i = start; i < tbl.length; i++) {
-      const r = tbl[i];
-      await step('Đọc dòng ' + (i + 1 - start));
-      // mã hàng: đọc hai lần theo hai cách (cỡ chữ và chế độ khác nhau); hai lần khớp nhau mới coi là chắc
-      const norm6 = t => { const d = (t || '').replace(/\D/g, ''); return d.length > codeLen ? d.slice(-codeLen) : d; };
-      const cd = await read(r, col.code, '7', '0123456789', true);
-      // cột mã hàng bị cắt ở mép trái ảnh: mất vài số đầu, ghép lại theo danh mục (mọi mã đều bắt đầu bằng 100)
-      const cutCode = col.code === 0 && r.vl && opt.isValid;
-      const fill = d => { if (!cutCode || d.length >= codeLen || d.length < 4) return d; const m = ['1', '10'].map(p => p + d).filter(c => c.length === codeLen && opt.isValid(c)); return m.length === 1 ? m[0] : d; };
-      const d1 = fill(norm6(cd.text));
+      const r = tbl[i], cp = prepCell(r, col.code, true, '0123456789');
+      const rowDH = cp.medH || digitH;
+      const qp = prepCell(r, col.qty, true, '0123456789.,', rowDH);
+      preps.push({ r, idx: i + 1 - start, cp, qp, rowDH });
+    }
+    await step('Đọc ' + preps.length + ' dòng hàng');
+    const rowResults = await Promise.all(preps.map(async ({ r, idx, cp, qp, rowDH }) => {
+      const cd = await runPrep(cp, '7');
+      const d1 = fill(norm6(cd.text), r);
       if (d1.length < codeLen - 1) {
-        // mã hàng không đọc được (mờ, bị che): vẫn giữ dòng để người dùng nhập tay, không bỏ sót âm thầm
-        const qt0 = await read(r, col.qty, '7', '0123456789.,', true), q0 = qt0.empty ? null : PL.toInt(qt0.text);
-        if (d1.length || (q0 != null && q0 > 0)) { out.warn.push('Dòng ' + (i + 1 - start) + ': mã hàng không rõ' + (d1 ? ' (' + d1 + ')' : ''));
-          out.items.push({ code: '', alt: '', codeOk: false, codeConf: 0, qty: q0 && q0 > 0 ? q0 : null, qtyOk: false, qtyConf: Math.round(qt0.confidence || 0), name: '', unit: '', same: false,
-            note: 'Không đọc được mã hàng dòng này' + (d1 ? ' (chỉ thấy ' + d1 + ')' : '') + ', hãy so với ảnh và nhập tay' }); }
-        continue; }
-      const cd2 = await read(r, col.code, '6', '0123456789', true, 36), d2 = fill(norm6(cd2.text));
+        const qt0 = await runPrep(qp, '7'), q0 = qt0.empty ? null : PL.toInt(qt0.text);
+        if (d1.length || (q0 != null && q0 > 0)) {
+          return { warn: 'Dòng ' + idx + ': mã hàng không rõ' + (d1 ? ' (' + d1 + ')' : ''),
+            it: { code: '', alt: '', codeOk: false, codeConf: 0, qty: q0 && q0 > 0 ? q0 : null, qtyOk: false, qtyConf: Math.round(qt0.confidence || 0), name: '', unit: '', same: false,
+              note: 'Không đọc được mã hàng dòng này' + (d1 ? ' (chỉ thấy ' + d1 + ')' : '') + ', hãy so với ảnh và nhập tay' } };
+        }
+        return null;
+      }
+      const [cd2, qtInit] = await Promise.all([runPrep(cp, '6', 36), runPrep(qp, '7')]);
+      const d2 = fill(norm6(cd2.text), r);
       const agree = d1 === d2 && d1.length === codeLen;
       let code = d1, alt = '';
       if (!agree) { if (d2.length === codeLen && (d1.length !== codeLen || cd2.confidence > cd.confidence)) { code = d2; alt = d1; } else alt = d2; }
-      // số lượng: đọc lại lần hai khi lần đầu chưa chắc
-      let qt = await read(r, col.qty, '7', '0123456789.,', true);
-      let q = qt.empty ? null : PL.toInt(qt.text), qOk = q != null && q > 0 && (qt.confidence || 0) >= 70;
-      if (!qOk && !qt.empty) { const qt2 = await read(r, col.qty, '6', '0123456789.,', true, 36), q2 = PL.toInt(qt2.text);
-        if (q != null && q2 === q && q > 0 && !qt.lost && !qt2.lost) qOk = true; else if (q == null && q2 != null && q2 > 0 && (qt2.confidence || 0) >= 70 && !qt2.lost) { q = q2; qt = qt2; qOk = true; } }
+      let qt = qtInit, q = qt.empty ? null : PL.toInt(qt.text), qOk = q != null && q > 0 && (qt.confidence || 0) >= 70;
+      if (!qOk && !qt.empty) {
+        const qt2 = await read(r, col.qty, '6', '0123456789.,', true, 36, rowDH), q2 = PL.toInt(qt2.text);
+        if (q != null && q2 === q && q > 0 && !qt.lost && !qt2.lost) qOk = true;
+        else if (q == null && q2 != null && q2 > 0 && (qt2.confidence || 0) >= 70 && !qt2.lost) { q = q2; qt = qt2; qOk = true; }
+      }
       const it = { code, same: d1 === d2, alt: alt && alt !== code ? alt : '', codeConf: Math.round(Math.max(cd.confidence, cd2.confidence || 0)), codeOk: agree || (code.length === codeLen && d1 === d2),
         qty: q, qtyConf: Math.round(qt.confidence || 0), qtyOk: qOk, name: '', unit: '' };
-      out.items.push(it);
       const needName = !opt.noName && (!!opt.alwaysName || !known.has(code) || !agree), needUnit = !opt.noName && (opt.knownUnit ? !opt.knownUnit.has(code) : needName);
-      if (needName || needUnit) later.push([it, r, needName, needUnit]);
+      return { it, later: (needName || needUnit) ? [it, r, needName, needUnit] : null };
+    }));
+    const later = [];
+    for (const res of rowResults) {
+      if (!res) continue;
+      if (res.warn) out.warn.push(res.warn);
+      out.items.push(res.it);
+      if (res.later) later.push(res.later);
     }
     await step(opt.readVAT || opt.readSO ? 'Đọc số phiếu' : 'Đọc tên hàng');
     const namesP = (async () => { for (const [it, r, nn, nu] of later) {
@@ -580,66 +637,74 @@
     }
     })().catch(() => {});
     // --- Vùng 2, 3: cột Mã hàng và cột Số lượng (chỉ số, đọc cả khối rồi tách từng dòng)
-    let Zc = PL.zonePrep(G0, px(zones.code, 0.04, 0.03), 0), Zq = PL.zonePrep(G0, px(zones.qty, 0.04, 0.03), 0);
-    if (!Zc || !Zq) { await vatTask; return out; }
-    Zc = PL.zoneSnap(Zc, (zones.code[0] + zones.code[2]) / 2 * W); Zq = PL.zoneSnap(Zq, (zones.qty[0] + zones.qty[2]) / 2 * W); dbg.code = Zc; dbg.qty = Zq;
-    const P = 20, linesOf = async (Z, psm, sc) => { const im = PL.pad(sc === 1 ? Z : PL.scale(Z, sc), P), r = await ocr(im, { psm, wl: '0123456789', digits: true, lines: true });
-      return (r.lines || []).map(l => ({ t: (l.text || '').replace(/\D/g, ''), cy: Z.y0 + ((l.bbox.y0 + l.bbox.y1) / 2 - P) / sc / Z.k, h: (l.bbox.y1 - l.bbox.y0) / sc / Z.k, conf: l.confidence || 0 })).filter(l => l.t); };
-    const codeOf = t => { if (t.length > 6) t = t.slice(-6); if (t.length === 5 && isValid('1' + t)) t = '1' + t; return t.length === 6 ? t : ''; };
-    const c1 = await linesOf(Zc, '6', 1), c2 = [];
-    const codes = c1.map(l => ({ ...l, c: codeOf(l.t) })).filter(l => l.c);
-    let q1 = []; const q2 = [];
-    if (codes.length) { const hm = Math.max(...codes.map(l => l.h)), ya = Math.max(Zq.y0, Math.min(...codes.map(l => l.cy)) - hm * 2), yb = Math.min(Zq.y0 + Zq.height / Zq.k, Math.max(...codes.map(l => l.cy)) + hm * 2);
-      const a = Math.round((ya - Zq.y0) * Zq.k), bb = Math.round((yb - Zq.y0) * Zq.k), Zq2 = { ...Zq, ...PL.crop(Zq, 0, a, Zq.width, bb - a), y0: Zq.y0 + a / Zq.k };
-      q1 = await linesOf(Zq2, '6', 1); }
-    const near = (L, y, tol) => { let b = null; for (const l of L) if (Math.abs(l.cy - y) < tol && (!b || Math.abs(l.cy - y) < Math.abs(b.cy - y))) b = l; return b; };
-    // đọc lại từng ô một cách độc lập: cắt ô từ ảnh xám gốc ngang hàng với dòng, làm sạch riêng ô (ngưỡng Otsu của chính ô, bỏ vệt dính mép, bỏ nét bút)
-    const cellRead = async (Z, l, isQty) => {
-      const y0 = Math.max(0, Math.round(l.cy - l.h * 1.1)), hh = Math.min(Math.round(l.h * 2.2), G0.height - y0);
-      let cell = PL.crop(G0, Math.round(Z.x0), y0, Math.round(Z.width / Z.k), hh); if (!cell) return null;
-      cell = PL.cleanCell(PL.scale(cell, Z.k), { ez: 6, pen: isQty, minH: isQty ? l.h * Z.k * 0.6 : 0 }); if (!cell) return { t: '', empty: true };
-      if (cell.lost) return { t: '', lost: true };
-      const r = await ocr(PL.scale(cell, Math.min(4, Math.max(0.3, 30 / cell.inkH))), { psm: '7', wl: '0123456789', digits: true });
-      return { t: (r.text || '').replace(/\D/g, ''), one: isQty && PL.looksLikeOne(cell, l.h * Z.k) };
-    };
-    for (const l of codes) {
-      const tol = Math.max(l.h * 0.8, 6 / Math.max(Zc.k, 0.01)), m2 = near(c2.map(x => ({ ...x, c: codeOf(x.t) })), l.cy, tol);
-      const cr = await cellRead(Zc, l, false), cc = cr ? codeOf(cr.t) : '';
-      // mã: khối vùng và ô riêng phải ra cùng một mã (có trong danh mục); lệch nhau thì ưu tiên ô riêng và tô vàng
-      const code = cc && isValid(cc) ? cc : l.c, alt = [l.c, m2 && m2.c, cc].filter(x => x && x !== code)[0] || '';
-      const codeOk = !!cc && cc === l.c && isValid(cc);
-      const a = near(q1, l.cy, tol), b = near(q2, l.cy, tol), qa = a && a.t.length <= 3 ? +a.t : null, qb = b && b.t.length <= 3 ? +b.t : null;
-      const qr = await cellRead(Zq, l, true), qc = qr && qr.t && qr.t.length <= 3 ? +qr.t : null;
-      let qty = qc || qa || qb || null, qOk = false;
-      if (qr && !qr.lost) {
-        if (qc && qc > 0 && (qc === qa || qc === qb)) { qty = qc; qOk = true; }                     // hai cách độc lập khớp nhau
-        else if (qr.one && (!qr.t || qr.t === '1') && (qa === 1 || qb === 1 || (!qa && !qb))) { qty = 1; qOk = true; }   // một nét "1" đứng riêng
+    try {
+      let Zc = PL.zonePrep(G0, px(zones.code, 0.04, 0.03), 0), Zq = PL.zonePrep(G0, px(zones.qty, 0.04, 0.03), 0);
+      if (!Zc || !Zq) return out;
+      Zc = PL.zoneSnap(Zc, (zones.code[0] + zones.code[2]) / 2 * W); Zq = PL.zoneSnap(Zq, (zones.qty[0] + zones.qty[2]) / 2 * W); dbg.code = Zc; dbg.qty = Zq;
+      const P = 20, linesOf = async (Z, psm, sc) => { const im = PL.pad(sc === 1 ? Z : PL.scale(Z, sc), P), r = await ocr(im, { psm, wl: '0123456789', digits: true, lines: true });
+        return (r.lines || []).map(l => ({ t: (l.text || '').replace(/\D/g, ''), cy: Z.y0 + ((l.bbox.y0 + l.bbox.y1) / 2 - P) / sc / Z.k, h: (l.bbox.y1 - l.bbox.y0) / sc / Z.k, conf: l.confidence || 0 })).filter(l => l.t); };
+      const codeOf = t => { if (t.length > 6) t = t.slice(-6); if (t.length === 5 && isValid('1' + t)) t = '1' + t; return t.length === 6 ? t : ''; };
+      const c1 = await linesOf(Zc, '6', 1);
+      const codes = c1.map(l => ({ ...l, c: codeOf(l.t) })).filter(l => l.c);
+      let q1 = [];
+      if (codes.length) {
+        const hm = Math.max(...codes.map(l => l.h)), ya = Math.max(Zq.y0, Math.min(...codes.map(l => l.cy)) - hm * 2), yb = Math.min(Zq.y0 + Zq.height / Zq.k, Math.max(...codes.map(l => l.cy)) + hm * 2);
+        const a = Math.round((ya - Zq.y0) * Zq.k), bb = Math.round((yb - Zq.y0) * Zq.k), zc = PL.crop(Zq, 0, a, Zq.width, bb - a);
+        const Zq2 = zc ? { ...Zq, ...zc, y0: Zq.y0 + a / Zq.k } : Zq;
+        q1 = await linesOf(Zq2, '6', 1);
       }
-      out.items.push({ code, alt, codeOk, codeConf: Math.round(l.conf), qty, qtyOk: qOk, qtyConf: Math.round(a ? a.conf : 0), name: '', unit: '', same: codeOk, zone: true, cy: l.cy, h: l.h });
+      const near = (L, y, tol) => { let b = null; for (const l of L) if (Math.abs(l.cy - y) < tol && (!b || Math.abs(l.cy - y) < Math.abs(b.cy - y))) b = l; return b; };
+      // đọc lại từng ô một cách độc lập: cắt ô từ ảnh xám gốc ngang hàng với dòng, làm sạch riêng ô (ngưỡng Otsu của chính ô, bỏ vệt dính mép, bỏ nét bút)
+      const cellRead = async (Z, l, isQty) => {
+        const y0 = Math.max(0, Math.round(l.cy - l.h * 1.1)), hh = Math.min(Math.round(l.h * 2.2), G0.height - y0);
+        let cell = PL.crop(G0, Math.round(Z.x0), y0, Math.round(Z.width / Z.k), hh); if (!cell) return null;
+        cell = PL.cleanCell(PL.scale(cell, Z.k), { ez: 6, pen: isQty, minH: isQty ? l.h * Z.k * 0.6 : 0 }); if (!cell) return { t: '', empty: true };
+        if (cell.lost) return { t: '', lost: true };
+        const r = await ocr(PL.scale(cell, Math.min(4, Math.max(0.3, 30 / cell.inkH))), { psm: '7', wl: '0123456789', digits: true });
+        return { t: (r.text || '').replace(/\D/g, ''), one: isQty && PL.looksLikeOne(cell, l.h * Z.k) };
+      };
+      out.items = await Promise.all(codes.map(async l => {
+        const tol = Math.max(l.h * 0.8, 6 / Math.max(Zc.k, 0.01));
+        const [cr, qr] = await Promise.all([cellRead(Zc, l, false), cellRead(Zq, l, true)]);
+        const cc = cr ? codeOf(cr.t) : '';
+        // mã: khối vùng và ô riêng phải ra cùng một mã (có trong danh mục); lệch nhau thì ưu tiên ô riêng và tô vàng
+        const code = cc && isValid(cc) ? cc : l.c, alt = [l.c, cc].filter(x => x && x !== code)[0] || '';
+        const codeOk = !!cc && cc === l.c && isValid(cc);
+        const a = near(q1, l.cy, tol), qa = a && a.t.length <= 3 ? +a.t : null;
+        const qc = qr && qr.t && qr.t.length <= 3 ? +qr.t : null;
+        let qty = qc || qa || null, qOk = false;
+        if (qr && !qr.lost) {
+          if (qc && qc > 0 && qc === qa) { qty = qc; qOk = true; }                     // hai cách độc lập khớp nhau
+          else if (qr.one && (!qr.t || qr.t === '1') && (qa === 1 || !qa)) { qty = 1; qOk = true; }   // một nét "1" đứng riêng
+        }
+        return { code, alt, codeOk, codeConf: Math.round(l.conf), qty, qtyOk: qOk, qtyConf: Math.round(a ? a.conf : 0), name: '', unit: '', same: codeOk, zone: true, cy: l.cy, h: l.h };
+      }));
+      // đếm số dòng có chữ trong cột mã (giữa hai đường kẻ ngang): ô cao cỡ một dòng hàng, nằm từ mã đầu tiên trở xuống, có chữ mà không ra mã → sót dòng
+      const ys = [0, ...Zc.hy, Zc.height - 1].map(y => Zc.y0 + y / Zc.k), lh = out.items.length ? out.items.map(it => it.h || 0).sort((p, q) => p - q)[0] : 0; let missing = ys.length < 3 || !out.items.length;
+      const firstY = out.items.length ? Math.min(...out.items.map(it => it.cy)) : 0;
+      const inkOf = i => { const a = Math.round((ys[i] - Zc.y0) * Zc.k) + 3, b = Math.round((ys[i + 1] - Zc.y0) * Zc.k) - 3; if (b - a < 12) return 0;
+        let ink = 0; for (let y = a; y < b; y++) for (let x = 0; x < Zc.width; x++) if (!Zc.g[y * Zc.width + x]) ink++; return ink >= (b - a) * 2 ? ink : 0; };
+      const hasCode = i => out.items.some(it => it.cy > ys[i] && it.cy < ys[i + 1]);
+      let i0 = ys.findIndex((y, i) => i + 1 < ys.length && y < firstY && firstY < ys[i + 1]); if (i0 < 0) i0 = ys.length;
+      // đi xuống từ dòng có mã đầu tiên tới hết bảng (gặp khoảng trống cao): ô có chữ mà không ra mã → sót dòng
+      for (let i = i0; i + 1 < ys.length; i++) {
+        if (ys[i + 1] - ys[i] > lh * 4.5) break;
+        if (!inkOf(i)) continue; out.rows++;
+        if (!hasCode(i)) missing = true;
+      }
+      // đi ngược lên: các ô có chữ phía trên mã đầu tiên. Ô trên cùng phải đúng là tiêu đề "Mã hàng"; ô khác có chữ → dòng hàng bị sót
+      const up = []; for (let i = i0 - 1; i >= 0; i--) { if (ys[i + 1] - ys[i] > lh * 4.5) break; if (inkOf(i)) up.push(i); }
+      if (up.length) {
+        if (up.length > 1) missing = true;
+        const i = up[up.length - 1], a = Math.round((ys[i] - Zc.y0) * Zc.k) + 3, b = Math.round((ys[i + 1] - Zc.y0) * Zc.k) - 3, im = PL.crop(Zc, 0, a, Zc.width, b - a);
+        const t = im ? ((await ocr(PL.pad(im, 16), { psm: '6', wl: '', eng: true })).text || '') : '';
+        if (!/h[aàáâ]n?g|M[aãà]\s|M[aã]h/i.test(t)) missing = true;
+      }
+      out.missing = missing || out.rows < out.items.length;
+    } finally {
+      await vatTask;
     }
-    // đếm số dòng có chữ trong cột mã (giữa hai đường kẻ ngang): ô cao cỡ một dòng hàng, nằm từ mã đầu tiên trở xuống, có chữ mà không ra mã → sót dòng
-    const ys = [0, ...Zc.hy, Zc.height - 1].map(y => Zc.y0 + y / Zc.k), lh = out.items.length ? out.items.map(it => it.h || 0).sort((p, q) => p - q)[0] : 0; let missing = ys.length < 3 || !out.items.length;
-    const firstY = out.items.length ? Math.min(...out.items.map(it => it.cy)) : 0;
-    const inkOf = i => { const a = Math.round((ys[i] - Zc.y0) * Zc.k) + 3, b = Math.round((ys[i + 1] - Zc.y0) * Zc.k) - 3; if (b - a < 12) return 0;
-      let ink = 0; for (let y = a; y < b; y++) for (let x = 0; x < Zc.width; x++) if (!Zc.g[y * Zc.width + x]) ink++; return ink >= (b - a) * 2 ? ink : 0; };
-    const hasCode = i => out.items.some(it => it.cy > ys[i] && it.cy < ys[i + 1]);
-    let i0 = ys.findIndex((y, i) => i + 1 < ys.length && y < firstY && firstY < ys[i + 1]); if (i0 < 0) i0 = ys.length;
-    // đi xuống từ dòng có mã đầu tiên tới hết bảng (gặp khoảng trống cao): ô có chữ mà không ra mã → sót dòng
-    for (let i = i0; i + 1 < ys.length; i++) {
-      if (ys[i + 1] - ys[i] > lh * 4.5) break;
-      if (!inkOf(i)) continue; out.rows++;
-      if (!hasCode(i)) missing = true;
-    }
-    // đi ngược lên: các ô có chữ phía trên mã đầu tiên. Ô trên cùng phải đúng là tiêu đề "Mã hàng"; ô khác có chữ → dòng hàng bị sót
-    const up = []; for (let i = i0 - 1; i >= 0; i--) { if (ys[i + 1] - ys[i] > lh * 4.5) break; if (inkOf(i)) up.push(i); }
-    if (up.length) {
-      if (up.length > 1) missing = true;
-      const i = up[up.length - 1], a = Math.round((ys[i] - Zc.y0) * Zc.k) + 3, b = Math.round((ys[i + 1] - Zc.y0) * Zc.k) - 3, im = PL.crop(Zc, 0, a, Zc.width, b - a);
-      const t = im ? ((await ocr(PL.pad(im, 16), { psm: '6', wl: '', eng: true })).text || '') : '';
-      if (!/h[aàáâ]n?g|M[aãà]\s|M[aã]h/i.test(t)) missing = true;
-    }
-    await vatTask;
-    out.missing = missing || out.rows < out.items.length; out.good = !!out.vatOk && out.items.length > 0 && !out.missing && out.items.every(it => it.codeOk && it.qtyOk);
+    out.good = !!out.vatOk && out.items.length > 0 && !out.missing && out.items.every(it => it.codeOk && it.qtyOk);
     return out;
   };
 
