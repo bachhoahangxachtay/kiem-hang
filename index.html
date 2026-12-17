@@ -2,6 +2,21 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<script>
+// Trình duyệt thu nhỏ trong Zalo, Messenger, Facebook… chỉ cho chọn 1 ảnh mỗi lần: tự chuyển sang Chrome (Android)
+(function () {
+  var ua = navigator.userAgent || '', inApp = /Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|musical_ly|BytedanceWebview|; wv\)/i.test(ua);
+  window.KHCK_INAPP = inApp ? (/Zalo/i.test(ua) ? 'Zalo' : /Messenger|FBAN|FBAV|FB_IAB/i.test(ua) ? 'Messenger/Facebook' : 'ứng dụng này') : '';
+  if (!inApp || !/Android/i.test(ua)) return;
+  var url = location.href.split('#')[0];
+  window.KHCK_CHROME = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(url) + ';end';
+  // hiện app trước rồi mới tự chuyển, và chỉ tự chuyển một lần mỗi lần mở (nếu Zalo không chuyển được, bấm Quay lại sẽ thấy nút "Mở bằng Chrome", không bị chuyển đi chuyển lại)
+  var k = 'khck.toChrome', tried = false; try { tried = !!sessionStorage.getItem(k); sessionStorage.setItem(k, '1'); } catch (e) { tried = true; }
+  if (!tried) window.addEventListener('load', function () { setTimeout(function () {
+    try { console.log('KHCK: chuyển sang Chrome'); (window.KHCK_NAV || function (u) { location.href = u; })(window.KHCK_CHROME); } catch (e) {}
+  }, 600); });
+})();
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0a0a0a">
 <link rel="manifest" href="manifest.webmanifest">
@@ -29,6 +44,22 @@ input{min-height:44px;border:1.5px solid var(--line);border-radius:10px;backgrou
 </style>
 </head>
 <body>
+<div id="inapp" style="display:none;position:sticky;top:0;z-index:40;background:#ffc46b;color:#0a0a0a;padding:10px 14px;font-size:14px;line-height:1.4;flex-wrap:wrap;gap:8px;align-items:center">
+  <span style="flex:1 1 220px"><b>Đang mở trong <span id="inappName">Zalo</span>:</b> mỗi lần chỉ chọn được 1 ảnh. <span id="inappHow"></span></span>
+  <a id="inappGo" href="#" hidden style="background:#0a0a0a;color:#fff;border-radius:8px;padding:8px 14px;font-weight:600;text-decoration:none">Mở bằng Chrome</a>
+  <button type="button" id="inappX" aria-label="Ẩn thông báo" style="background:none;border:1px solid #0a0a0a;border-radius:8px;padding:6px 10px;color:#0a0a0a">Ẩn</button>
+</div>
+<script>
+(function () {
+  if (!window.KHCK_INAPP) return;
+  var bar = document.getElementById('inapp'); bar.style.display = 'flex';
+  document.getElementById('inappName').textContent = window.KHCK_INAPP;
+  if (window.KHCK_CHROME) { var a = document.getElementById('inappGo'); a.href = window.KHCK_CHROME; a.hidden = false;
+    document.getElementById('inappHow').textContent = 'Bấm “Mở bằng Chrome” để chọn nhiều ảnh một lần.'; }
+  else document.getElementById('inappHow').textContent = 'Bấm ··· ở góc trên, chọn “Mở bằng trình duyệt” (Safari/Chrome) để chọn nhiều ảnh một lần.';
+  document.getElementById('inappX').onclick = function () { bar.style.display = 'none'; };
+})();
+</script>
 <main>
 
 <style>
@@ -152,7 +183,7 @@ table.it{width:100%;border-collapse:collapse}
   <div id="cat"></div>
 </section>
 <p class="tip">App chỉ đọc 3 thứ: Số HĐ VAT (đếm số phiếu, mỗi số chỉ tính một lần), Mã hàng (lấy tên sản phẩm từ danh mục) và Số lượng (cộng tổng theo sản phẩm). Bấm “Chụp ảnh” để chụp trực tiếp từng phiếu bằng camera, hoặc bấm “Import file hình” để chọn tối đa 100 ảnh mỗi lần (hoặc kéo thả ảnh vào trang). Ảnh được đọc ngay trên máy, không gửi đi đâu. Dữ liệu lưu trên chính thiết thoại/trình duyệt này; ô vàng là chỗ app chưa chắc, hãy so với ảnh rồi sửa hoặc bấm “Đúng rồi”.</p>
-<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 17/12</p>
+<p class="mut" style="font-size:13px;margin:6px 0 0">Phiên bản 17/12 · v23</p>
 
 <style>
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1.5px solid var(--ink);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
@@ -168,7 +199,7 @@ body.over .dock{background:var(--mint)}
   <button type="button" id="galBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Import file hình</button>
 </div></div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
-<input type="file" id="gal" accept="image/*,.jpg,.jpeg,.png,.webp,.heic" multiple hidden>
+<input type="file" id="gal" accept="image/*" multiple hidden>
 <div id="toast" role="status"></div>
 </main>
 
