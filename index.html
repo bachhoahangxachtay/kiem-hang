@@ -168,7 +168,7 @@ body.over .dock{background:var(--mint)}
   <button type="button" id="galBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Import file hình</button>
 </div></div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
-<input type="file" id="gal" accept="image/*" multiple hidden>
+<input type="file" id="gal" accept="image/*,.jpg,.jpeg,.png,.webp,.heic" multiple hidden>
 <div id="toast" role="status"></div>
 </main>
 
@@ -297,12 +297,12 @@ function renderQueue(now) {
   if (!now) { if (!rqq) rqq = requestAnimationFrame(() => { rqq = 0; renderQueue(true); }); return; }
   rqq = 0;
   const total = S.queue.length;
-  let nWait = 0, nRun = 0, nDone = 0;
-  for (const q of S.queue) { if (q.st === 'wait') nWait++; else if (q.st === 'run') nRun++; else if (q.st === 'done') nDone++; }
+  let nWait = 0, nRun = 0;
+  for (const q of S.queue) { if (q.st === 'wait') nWait++; else if (q.st === 'run') nRun++; }
   const parts = [];
   if (total > 1 && (nWait + nRun > 0)) {
     const doneAll = total - nWait - nRun;
-    parts.push(`<div class="qi"><span class="spin" aria-hidden="true"></span><span class="nm"><b>Đang xử lý ${Math.min(doneAll + 1, total)}/${total} phiếu</b><small>Đã xong ${doneAll} · Còn ${nWait} phiếu đang chờ</small></span>${nWait ? '<button type="button" data-act="cancelQ">Huỷ chờ</button>' : ''}</div>`);
+    parts.push(`<div class="qi"><span class="spin" aria-hidden="true"></span><span class="nm"><b>Đang xử lý ${Math.min(doneAll + nRun, total)}/${total} phiếu</b><small>Đã xong ${doneAll} · Đang đọc ${nRun} · Còn ${nWait} chờ</small></span>${nWait ? '<button type="button" data-act="cancelQ">Huỷ chờ</button>' : ''}</div>`);
   }
   const doneVisible = [];
   for (let k = S.queue.length - 1; k >= 0; k--) {
@@ -484,10 +484,11 @@ async function processOne(q) {
   if (dup) { if (spChanged && !db) scheduleLocalSave(); q.st = 'dup'; q.dupId = dup[0]; q.msg = (r.vat || r.so ? 'Phiếu này' : 'Ảnh này') + ' đã quét rồi, không cộng lần nữa.'; q.file = null; return; }
   addDoc(q);
 }
+let docSeq = 0;
 function addDoc(q, replaceId) {
   const d = q.doc;
   if (replaceId) { remove('phieu', replaceId); S.img.delete(replaceId); S.zimg.delete(replaceId); S.open.delete(replaceId); }
-  const id = (d.so ? d.so.replace(/[^A-Za-z0-9_-]/g, '') : 'p') + '-' + Date.now().toString(36);
+  const id = (d.so ? d.so.replace(/[^A-Za-z0-9_-]/g, '') : 'p') + '-' + Date.now().toString(36) + '-' + (++docSeq);
   if (q.img) S.img.set(id, q.img);
   const w = needCheck(d); if (w) S.open.add(id);
   save('phieu', id, d);
@@ -499,13 +500,16 @@ function addDoc(q, replaceId) {
 }
 async function runQueue() {
   if (S.busy) return; S.busy = true;
-  let q;
-  while ((q = S.queue.find(x => x.st === 'wait'))) {
-    q.st = 'run'; renderQueue();
-    try { await processOne(q); } catch (e) { q.st = 'err'; q.file = null; q.msg = (e && e.message && /mở được|HEIC/.test(e.message)) ? e.message : 'Lỗi khi đọc ảnh. Kiểm tra mạng rồi thử lại.'; }
-    renderQueue();
-    await tick();
-  }
+  const runWorker = async () => {
+    let q;
+    while ((q = S.queue.find(x => x.st === 'wait'))) {
+      q.st = 'run'; renderQueue();
+      try { await processOne(q); } catch (e) { q.st = 'err'; q.file = null; q.msg = (e && e.message && /mở được|HEIC/.test(e.message)) ? e.message : 'Lỗi khi đọc ảnh. Kiểm tra mạng rồi thử lại.'; }
+      renderQueue();
+      await tick();
+    }
+  };
+  await Promise.all([runWorker(), runWorker()]);
   S.busy = false;
 }
 function addFiles(files) {
